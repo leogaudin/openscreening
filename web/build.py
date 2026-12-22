@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Puts the player into one HTML file, which the app fills in for every film."""
+from pathlib import Path
+import re
+
+web = Path(__file__).parent
+page = (web / "player.html").read_text()
+hls = re.sub(r"\n?//# sourceMappingURL=.*", "", (web / "vendor/hls.light.min.js").read_text())
+for mark, text in {"/*CSS*/": (web / "player.css").read_text(), "/*HLS*/": hls, "/*JS*/": (web / "player.js").read_text()}.items():
+    assert page.count(mark) == 1 and "</script" not in text.lower(), mark
+    page = page.replace(mark, text)
+out = web.parent / "Sources/ScreeningKit/Resources/player.html"
+out.write_text(page)
+print(f"{out.relative_to(web.parent)}: {len(page) // 1024} KB")

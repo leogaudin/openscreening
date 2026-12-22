@@ -1,0 +1,208 @@
+import AppKit
+import AVFoundation
+import Observation
+import ScreeningKit
+
+/// A film being prepared: what the person has chosen so far.
+struct Draft {
+    var source: URL
+    var info: FilmInfo
+    var title: String
+    var by: String
+    var note = ""
+    var kind = Film.Kind.link
+    var password = Draft.words()
+    var captions: [Captions] = []
+    var posterAt: Double
+    var poster: NSImage?
+
+    var access: Access {
+        switch kind {
+        case .link: .link
+        case .password: .password(password)
+        case .open: .open
+        }
+    }
+
+    /// Four short words: easy to say on the phone, and with 2,000 billion combinations hard to guess.
+    static func words() -> String {
+        (0..<4).map { _ in list.randomElement()! }.joined(separator: "-")
+    }
+
+    /// Syllables, so that no word list has to be shipped: 35 × 34 pairs give 1,190 possible words.
+    private static let list: [String] = {
+        let a = ["ba", "be", "bo", "da", "de", "do", "fa", "fe", "fo", "ga", "go", "ka", "ke", "ko", "la", "le", "lo", "ma", "me", "mo", "na", "ne", "no", "pa", "pe", "po", "ra", "re", "ro", "sa", "se", "so", "ta", "te", "to"]
+        return a.flatMap { x in a.filter { $0 != x }.map { x + $0 } }
+    }()
+}
+
+enum Job: Equatable {
+    case converting(Double)
+    case uploading(Double)
+    case done(Film)
+    case failed(String)
+}
+
+/// The storage as typed in. The secret key goes to the keychain, the rest to the preferences.
+struct StorageForm: Codable, Equatable {
+    enum Provider: String, Codable, CaseIterable, Identifiable {
+        case cloudflare = "Cloudflare R2", amazon = "Amazon S3", backblaze = "Backblaze B2", other = "Other"
+        var id: String { rawValue }
+
+        var endpointHint: String {
+            switch self {
+            case .cloudflare: "https://<account>.r2.cloudflarestorage.com"
+            case .amazon: "https://s3.eu-west-3.amazonaws.com"
+            case .backblaze: "https://s3.eu-central-003.backblazeb2.com"
+            case .other: "https://storage.example.com"
+            }
+        }
+    }
+
+    var provider = Provider.cloudflare
+    var endpoint = ""
+    var region = ""
+    var bucket = ""
+    var accessKey = ""
+    var publicBase = ""
+
+    var isComplete: Bool { ![endpoint, bucket, accessKey, publicBase].contains("") }
+
+    func storage(secret: String) -> Storage? {
+        guard let endpoint = URL(string: endpoint), endpoint.host() != nil, let base = URL(string: publicBase), base.host() != nil else { return nil }
+        // Amazon and Backblaze carry the region in the address: nobody should have to type it twice.
+        let parts = endpoint.host()!.split(separator: ".")
+        let guess = provider == .cloudflare ? "auto" : parts.count > 2 && parts[0] == "s3" ? String(parts[1]) : "us-east-1"
+        return Storage(endpoint: endpoint, region: region.isEmpty ? guess : region, bucket: bucket, accessKey: accessKey, secretKey: secret, publicBase: base)
+    }
+}
+
+@MainActor @Observable
+final class Cinema {
+    let library: Library
+    private let secrets: any Secrets
+    private(set) var films: [Film] = []
+    var draft: Draft?
+    var job: Job?
+    var form = StorageForm()
+    var isSettingUp = false
+    var message: String?
+    private var work: Task<Void, Never>?
+    private var posters: [UUID: NSImage] = [:]
+
+    init(folder: URL, secrets: any Secrets) throws {
+        self.secrets = secrets
+        library = try Library(folder: folder, secrets: secrets)
+        films = library.films
+        if let data = UserDefaults.standard.data(forKey: "storage"), let saved = try? JSONDecoder().decode(StorageForm.self, from: data) { form = saved }
+    }
+
+    var storage: Storage? {
+        guard form.isComplete, let secret = secrets.load("storage") else { return nil }
+        return form.storage(secret: String(decoding: secret, as: UTF8.self))
+    }
+
+    var isWorking: Bool {
+        switch job {
+        case .converting, .uploading: true
+        default: false
+        }
+    }
+
+    func reload() { films = library.films }
+
+    // MARK: A new film
+
+    func open(_ url: URL) async {
+        guard !isWorking else { return }
+        _ = url.startAccessingSecurityScopedResource()
+        do {
+            let info = try await Encoder.inspect(url)
+            let name = url.deletingPathExtension().lastPathComponent.replacing("_", with: " ")
+            let cover = await Studio.goodCover(url, duration: info.duration)
+            job = nil
+            draft = Draft(source: url, info: info, title: name, by: UserDefaults.standard.string(forKey: "by") ?? "", posterAt: cover)
+            await refreshPoster()
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    func refreshPoster() async {
+        guard let draft, let data = try? await Studio.poster(draft.source, at: draft.posterAt), self.draft?.source == draft.source else { return }
+        self.draft?.poster = NSImage(data: data)
+    }
+
+    func start() {
+        guard let draft, let storage, !isWorking else { return }
+        UserDefaults.standard.set(draft.by, forKey: "by")
+        job = .converting(0)
+        let folder = URL.temporaryDirectory.appending(path: "screening-\(UUID().uuidString)")
+        work = Task {
+            defer { try? FileManager.default.removeItem(at: folder) }
+            do {
+                let ready = try await Studio().prepare(
+                    draft.source, title: draft.title, by: draft.by, note: draft.note, captions: draft.captions, posterAt: draft.posterAt, named: draft.kind == .open, into: folder
+                ) { share in Task { @MainActor in if case .converting = self.job { self.job = .converting(share) } } }
+                job = .uploading(0)
+                _ = try await Studio.upload(ready, access: draft.access, to: storage) { share in
+                    Task { @MainActor in if case .uploading = self.job { self.job = .uploading(share) } }
+                }
+                let film = try library.add(ready, access: draft.access, page: storage.link(ready.slug))
+                films = library.films
+                job = .done(film)
+            } catch is CancellationError {
+                job = nil
+            } catch {
+                job = Task.isCancelled ? nil : .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancel() { work?.cancel() }
+
+    func close() {
+        draft = nil
+        job = nil
+    }
+
+    // MARK: Films that are online
+
+    func poster(_ film: Film) -> NSImage? {
+        if let known = posters[film.id] { return known }
+        let image = library.poster(film).flatMap(NSImage.init(data:))
+        posters[film.id] = image
+        return image
+    }
+
+    func copyLink(_ film: Film) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(library.link(film).absoluteString, forType: .string)
+    }
+
+    func embedCode(_ film: Film) -> String {
+        "<iframe src=\"\(library.link(film).absoluteString)\" style=\"width:100%;aspect-ratio:16/9;border:0\" allow=\"fullscreen; picture-in-picture\" allowfullscreen></iframe>"
+    }
+
+    func remove(_ film: Film) async {
+        guard let storage else { return isSettingUp = true }
+        do {
+            try await library.remove(film, from: storage)
+            films = library.films
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
+    // MARK: Storage
+
+    /// Saves the storage only when a test upload can be read back.
+    func connect(_ new: StorageForm, secret: String) async throws {
+        guard let storage = new.storage(secret: secret) else { throw URLError(.badURL) }
+        try await storage.check()
+        try secrets.save(Data(secret.utf8), for: "storage")
+        form = new
+        UserDefaults.standard.set(try JSONEncoder().encode(new), forKey: "storage")
+        isSettingUp = false
+    }
+}

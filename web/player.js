@@ -1,0 +1,201 @@
+const film = JSON.parse(document.getElementById("film").textContent);
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+const text = new TextEncoder();
+const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+if (window.self !== window.top || new URLSearchParams(location.search).has("embed")) root.classList.add("embed");
+
+// ---- Secrets. Must match Vault.swift.
+
+const openBox = async (key, box) => new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.slice(0, 12) }, key, box.slice(12)));
+
+async function unlock(lock, password) {
+  const base = await crypto.subtle.importKey("raw", text.encode(password.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: bytes(lock.salt), iterations: lock.rounds }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  return openBox(key, bytes(lock.sealed));
+}
+
+async function open(master) {
+  const base = await crypto.subtle.importKey("raw", master, "HKDF", false, ["deriveKey", "deriveBits"]);
+  const use = (name) => ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: text.encode(name) });
+  const key = await crypto.subtle.deriveKey(use("openscreening details v1"), base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const details = JSON.parse(new TextDecoder().decode(await openBox(key, bytes(film.details))));
+  details.key = new Uint8Array(await crypto.subtle.deriveBits(use("openscreening video v1"), base, 128));
+  return details;
+}
+
+// ---- Playlists are written here, in the browser, so the storage never sees one.
+
+const blob = (data, type) => URL.createObjectURL(new Blob([data], { type }));
+
+function playlist(details) {
+  const key = blob(details.key, "application/octet-stream");
+  const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"];
+  details.renditions.forEach((r, n) => {
+    const file = new URL(film.files + "/" + r.file, location.href.split(/[?#]/)[0]).href;
+    const iv = (piece) => "0x" + n.toString(16).padStart(24, "0") + piece.toString(16).padStart(8, "0");
+    const lock = (piece) => `#EXT-X-KEY:METHOD=AES-128,URI="${key}",IV=${iv(piece)}`;
+    const longest = Math.ceil(Math.max(...r.pieces.map((p) => p.duration)));
+    const media = ["#EXTM3U", "#EXT-X-VERSION:7", `#EXT-X-TARGETDURATION:${longest}`, "#EXT-X-PLAYLIST-TYPE:VOD", `#EXT-X-MAP:URI="${blob(bytes(r.header), "video/mp4")}"`];
+    r.pieces.forEach((p, i) => media.push(lock(i), `#EXTINF:${p.duration.toFixed(5)},`, `#EXT-X-BYTERANGE:${p.length}@${p.offset}`, file));
+    media.push("#EXT-X-ENDLIST");
+    lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${r.peak},AVERAGE-BANDWIDTH=${r.average},CODECS="${r.codecs}",RESOLUTION=${r.width}x${r.height}`, blob(media.join("\n"), "application/vnd.apple.mpegurl"));
+  });
+  return blob(lines.join("\n"), "application/vnd.apple.mpegurl");
+}
+
+// ---- Player
+
+const clock = (s) => {
+  s = Math.max(0, Math.floor(s || 0));
+  const [h, m, r] = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60];
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0");
+};
+
+function show(details) {
+  const video = $("video"), stage = $("stage");
+  document.title = details.title;
+  $("title").textContent = details.title;
+  $("by").textContent = [details.by, details.note].filter(Boolean).join("\n");
+  root.style.setProperty("--shape", details.width / details.height);
+  const poster = `url(${blob(bytes(details.poster), "image/jpeg")})`;
+  $("poster").style.backgroundImage = $("glow").style.backgroundImage = poster;
+  $("gate").hidden = true;
+  $("page").hidden = false;
+  root.classList.add("ready");
+
+  let hls;
+  const source = playlist(details);
+  if (Hls.isSupported()) {
+    hls = new Hls({ capLevelToPlayerSize: true, startLevel: -1, abrEwmaDefaultEstimate: 4e6 });
+    hls.on(Hls.Events.ERROR, (_, e) => {
+      if (!e.fatal) return;
+      if (e.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError();
+      $("trouble").hidden = false;
+    });
+    hls.loadSource(source);
+    hls.attachMedia(video);
+  } else {
+    $("trouble").textContent = "This browser is too old to play this film.";
+    $("trouble").hidden = false;
+  }
+  window.player = { video, hls, details };
+
+  details.captions.forEach((c) => {
+    const track = Object.assign(document.createElement("track"), { kind: "subtitles", label: c.label, srclang: c.language, src: blob(c.vtt, "text/vtt") });
+    video.append(track);
+    track.track.mode = "disabled";
+    // Clear of the frame's edge and of the controls.
+    track.onload = () => { for (const cue of track.track.cues) if (cue.line === "auto") { cue.snapToLines = false; cue.line = 82; } };
+  });
+
+  const total = details.duration;
+  const toggle = () => (video.paused ? video.play() : video.pause());
+  $("poster").onclick = () => { root.classList.add("started"); video.play(); };
+  video.onclick = toggle;
+  $("play").onclick = toggle;
+  const state = () => { $("play").innerHTML = video.paused ? $("i-play").innerHTML : $("i-pause").innerHTML; $("play").setAttribute("aria-label", video.paused ? "Play" : "Pause"); wake(); };
+  video.onplay = video.onpause = state;
+  video.ontimeupdate = () => {
+    $("played").style.width = (100 * video.currentTime) / total + "%";
+    $("time").textContent = clock(video.currentTime) + " / " + clock(total);
+    $("seek").setAttribute("aria-valuenow", Math.round(video.currentTime));
+    $("seek").setAttribute("aria-valuetext", clock(video.currentTime));
+  };
+  video.onprogress = () => { const b = video.buffered; if (b.length) $("loaded").style.width = (100 * b.end(b.length - 1)) / total + "%"; };
+  $("time").textContent = "0:00 / " + clock(total);
+  $("seek").setAttribute("aria-valuemax", Math.round(total));
+
+  const seek = (e) => { const r = $("seek").getBoundingClientRect(); video.currentTime = total * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); video.ontimeupdate(); };
+  $("seek").onpointerdown = (e) => { $("seek").setPointerCapture(e.pointerId); seek(e); $("seek").onpointermove = seek; };
+  $("seek").onpointerup = $("seek").onpointercancel = () => { $("seek").onpointermove = null; };
+
+  $("sound").onclick = () => { video.muted = !video.muted; };
+  video.onvolumechange = () => { $("sound").innerHTML = $(video.muted || !video.volume ? "i-mute" : "i-sound").innerHTML; $("sound").setAttribute("aria-label", video.muted ? "Turn sound on" : "Turn sound off"); };
+  const captions = () => {
+    const tracks = [...video.textTracks], now = tracks.findIndex((t) => t.mode === "showing");
+    tracks.forEach((t, i) => (t.mode = i === now + 1 ? "showing" : "disabled"));
+    $("captions").setAttribute("aria-pressed", now + 1 < tracks.length);
+  };
+  $("captions").hidden = !details.captions.length;
+  $("captions").onclick = captions;
+  $("quality").onclick = () => {
+    const menu = $("menu");
+    if (!menu.hidden) return (menu.hidden = true);
+    const items = [[-1, "Auto"], ...hls.levels.map((l, i) => [i, Math.min(l.width, l.height) + "p"]).reverse()];
+    menu.replaceChildren(...items.map(([i, name]) => {
+      const b = Object.assign(document.createElement("button"), { textContent: name, role: "menuitemradio" });
+      b.setAttribute("aria-checked", hls.autoLevelEnabled ? i === -1 : i === hls.loadLevel);
+      b.onclick = () => { hls.nextLevel = i; hls.config.capLevelToPlayerSize = i === -1; menu.hidden = true; };
+      return b;
+    }));
+    menu.hidden = false;
+  };
+  const full = () => {
+    if (document.fullscreenElement) return document.exitFullscreen();
+    // iPhones can only make the video itself full screen.
+    stage.requestFullscreen ? stage.requestFullscreen() : video.webkitEnterFullscreen?.();
+  };
+  $("full").onclick = full;
+
+  let timer;
+  function wake() {
+    root.classList.remove("idle");
+    clearTimeout(timer);
+    if (!video.paused) timer = setTimeout(() => { if ($("menu").hidden) root.classList.add("idle"); }, 2500);
+  }
+  stage.onpointermove = stage.onpointerdown = wake;
+  document.onkeydown = (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const onButton = e.target.tagName === "BUTTON";
+    const act = {
+      " ": () => !onButton && toggle(), k: toggle, f: full, m: $("sound").onclick, c: captions,
+      ArrowLeft: () => (video.currentTime -= 5), ArrowRight: () => (video.currentTime += 5), j: () => (video.currentTime -= 10), l: () => (video.currentTime += 10),
+      Escape: () => ($("menu").hidden = true),
+    }[e.key];
+    if (!act || (e.key === " " && onButton)) return;
+    e.preventDefault();
+    if (e.key !== "Escape") root.classList.add("started");
+    act();
+    wake();
+  };
+  state();
+  video.onvolumechange();
+}
+
+// ---- Which kind of link is this?
+
+async function begin() {
+  const fail = (title, line) => { $("gate").hidden = false; $("gate-title").textContent = title; $("gate-line").textContent = line; $("ask").hidden = true; };
+  // Browsers only offer encryption on https pages (and on this computer).
+  if (!crypto.subtle) return fail("This page needs https", "Open the link with https:// in front.");
+  if (film.key) return show(await open(bytes(film.key)));
+  if (film.lock) {
+    $("gate").hidden = false;
+    $("password").focus();
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("go").disabled = true;
+      $("bad").textContent = "";
+      try {
+        show(await open(await unlock(film.lock, $("password").value)));
+      } catch {
+        $("bad").textContent = "That password does not open this film.";
+        $("form").classList.remove("shake");
+        void $("form").offsetWidth;
+        $("form").classList.add("shake");
+        $("password").select();
+      }
+      $("go").disabled = false;
+    };
+    return;
+  }
+  try {
+    show(await open(bytes(location.hash.slice(1))));
+  } catch {
+    fail("This link is incomplete", "The part after the # opens the film. Ask for the full link.");
+  }
+}
+
+window.onhashchange = () => location.reload();
+begin();
