@@ -1,6 +1,6 @@
 #if DEBUG
 import AppKit
-import ScreeningKit
+@testable import ScreeningKit
 import SwiftUI
 
 /// Opens the app in a given state and takes a picture of its window:
@@ -85,7 +85,7 @@ enum Debug {
         let clips = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { ["mp4", "mov"].contains($0.pathExtension) }
         for (i, clip) in clips.sorted(by: { $0.path > $1.path }).enumerated() {
             guard let info = try? await Encoder.inspect(clip), let poster = try? await Studio.poster(clip, at: info.duration * 0.4), let vault = try? Vault() else { continue }
-            let title = clip.deletingPathExtension().lastPathComponent.replacing(/^\d+ /, with: "")
+            let title = clip.deletingPathExtension().lastPathComponent.replacing(#/^\d+ /#, with: "")
             let bytes = Int(info.duration * 1_450_000)
             let rendition = Rendition(file: "1080.bin", width: 1920, height: 1080, codecs: "", peak: 0, average: 0, header: Data(), pieces: [.init(offset: 0, length: bytes, duration: info.duration)])
             let details = Details(title: title, by: "", note: "", duration: info.duration, width: info.width, height: info.height, poster: poster, captions: [], renditions: [rendition])

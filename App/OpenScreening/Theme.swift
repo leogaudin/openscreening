@@ -38,7 +38,7 @@ struct Primary: ButtonStyle {
         configuration.label
             .font(.system(size: large ? 15 : 13, weight: .semibold)).lineLimit(1)
             .foregroundStyle(Palette.onBulb)
-            .padding(.horizontal, large ? 22 : 16).frame(height: large ? 44 : 34)
+            .padding(.horizontal, large ? 22 : 16).frame(maxWidth: large ? .infinity : nil).frame(height: large ? 44 : 34)
             .background(Palette.bulb.opacity(configuration.isPressed ? 0.8 : 1), in: .capsule)
             .opacity(isEnabled ? 1 : 0.35)
             .contentShape(.capsule)
@@ -72,8 +72,10 @@ struct Field: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
             Group {
-                if secret { SecureField(hint, text: $text) } else { TextField(hint, text: $text) }
+                let prompt = Text(hint).foregroundStyle(Palette.quiet.opacity(0.75))
+                if secret { SecureField("", text: $text, prompt: prompt) } else { TextField("", text: $text, prompt: prompt) }
             }
+            .accessibilityLabel(name)
             .textFieldStyle(.plain).font(.system(size: 14)).foregroundStyle(Palette.ink)
             .focused($isFocused)
             .padding(.horizontal, 12).frame(height: 36)

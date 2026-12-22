@@ -27,6 +27,20 @@ struct StorageSheet: View {
                     .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }
+            VStack(alignment: .leading, spacing: 9) {
+                ForEach(Array(form.provider.steps.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(index + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(Palette.bulbText).frame(width: 12)
+                        Text(LocalizedStringKey(step)).font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let link = form.provider.console {
+                    Link(destination: link) { Label("Open \(form.provider.rawValue)", systemImage: "arrow.up.right") }
+                        .buttonStyle(Secondary()).padding(.top, 3)
+                }
+            }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Palette.panel, in: .rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).stroke(Palette.hairline))
             Field(name: "Address of the storage", text: $form.endpoint, hint: form.provider.endpointHint)
             HStack(spacing: 12) {
                 Field(name: "Bucket", text: $form.bucket, hint: "films")

@@ -22,6 +22,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Palette.wall)
+        .background(WindowSetup())
         .foregroundStyle(Palette.ink)
         .tint(Palette.bulbText)
         .ignoresSafeArea()
@@ -48,7 +49,7 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            if cinema.draft != nil, !cinema.isWorking {
+            if cinema.draft != nil, cinema.job == nil {
                 Button { cinema.close() } label: { Label("Films", systemImage: "chevron.left") }.buttonStyle(Secondary())
             }
             Spacer()
@@ -60,7 +61,7 @@ struct TopBar: View {
             }
             .buttonStyle(Secondary()).disabled(cinema.isWorking)
         }
-        .padding(.leading, 86).padding(.trailing, 18).frame(height: 58)
+        .padding(.leading, 98).padding(.trailing, 18).frame(height: 52)
         .overlay { Text("OpenScreening").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet) }
     }
 }
@@ -108,10 +109,13 @@ struct DropScreen: View {
     var body: some View {
         VStack(spacing: 34) {
             ZStack {
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(RadialGradient(colors: [Color(0xFFF6DF), Color(0xF3DFB0)], center: .center, startRadius: 0, endRadius: 520))
-                    .opacity(isTargeted ? 1 : 0.94)
-                    .shadow(color: Palette.bulb.opacity(isTargeted ? 0.65 : 0.28), radius: isTargeted ? 80 : 55)
+                // White light, falling off towards the corners like a projector's.
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(RadialGradient(stops: [.init(color: .white, location: 0), .init(color: Color(0xFBFBFA), location: 0.45), .init(color: Color(0xD9DADC), location: 1)],
+                                         center: .center, startRadius: 0, endRadius: 560))
+                    .shadow(color: .white.opacity(isTargeted ? 0.5 : 0.2), radius: isTargeted ? 90 : 60)
+                    .shadow(color: .black.opacity(0.12), radius: 20, y: 8)
+                if isTargeted { RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.bulb, lineWidth: 4) }
                 VStack(spacing: 14) {
                     Text("Drop a film").font(.system(size: 44, weight: .bold)).tracking(-1.2)
                     Text("Get a page to share, on storage you own.").font(.system(size: 16)).opacity(0.7)
@@ -209,4 +213,19 @@ struct FilmCard: View {
             isCopied = false
         }
     }
+}
+
+/// An empty toolbar gives the window the taller title bar, with its three buttons in line with ours.
+private struct WindowSetup: NSViewRepresentable {
+    private final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            guard let window, window.toolbar == nil else { return }
+            window.toolbar = NSToolbar()
+            window.toolbarStyle = .unified
+            window.titlebarSeparatorStyle = .none
+        }
+    }
+
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ view: NSView, context: Context) {}
 }

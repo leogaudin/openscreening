@@ -23,8 +23,8 @@ struct Premiere: View {
             .frame(maxWidth: 620, maxHeight: 350)
             Group {
                 switch cinema.job {
-                case .converting(let p): working("Converting", "On this Mac's video chip", p)
-                case .uploading(let p): working("Uploading", "Locked before it left this Mac", p)
+                case .converting: working("Converting", "On this Mac's video chip")
+                case .uploading: working("Uploading", "Locked before it leaves this Mac")
                 case .done(let film): done(film)
                 case .failed(let why): failed(why)
                 case nil: EmptyView()
@@ -45,14 +45,14 @@ struct Premiere: View {
         }
     }
 
-    private func working(_ title: String, _ line: String, _ p: Double) -> some View {
+    private func working(_ title: String, _ line: String) -> some View {
         VStack(spacing: 20) {
             Marquee(share: share)
             HStack(alignment: .firstTextBaseline) {
                 Text(title).font(.system(size: 22, weight: .bold)).tracking(-0.4)
                 Text(line).font(.system(size: 13)).foregroundStyle(Palette.quiet)
                 Spacer()
-                Text(p, format: .percent.precision(.fractionLength(0))).font(.system(size: 22, weight: .bold).monospacedDigit())
+                Text(share, format: .percent.precision(.fractionLength(0))).font(.system(size: 22, weight: .bold).monospacedDigit())
             }
             Button("Cancel") { cinema.cancel() }.buttonStyle(Secondary())
         }

@@ -57,6 +57,40 @@ struct StorageForm: Codable, Equatable {
             case .other: "https://storage.example.com"
             }
         }
+
+        var console: URL? {
+            switch self {
+            case .cloudflare: URL(string: "https://dash.cloudflare.com/?to=/:account/r2")
+            case .amazon: URL(string: "https://console.aws.amazon.com/s3/")
+            case .backblaze: URL(string: "https://secure.backblaze.com/b2_buckets.htm")
+            case .other: nil
+            }
+        }
+
+        /// The least somebody has to do there, in order.
+        var steps: [String] {
+            switch self {
+            case .cloudflare: [
+                "Create a bucket in **R2**.",
+                "In its settings, add a **custom domain**. That is the public address.",
+                "Create an **API token** that can read and write objects in this bucket. It shows the address and both keys.",
+            ]
+            case .amazon: [
+                "Create a bucket in **S3** and allow everyone to **read** its objects.",
+                "Its public address is **https://bucket.s3.region.amazonaws.com**.",
+                "Create an **access key** for a user that may read, write and delete in this bucket only.",
+            ]
+            case .backblaze: [
+                "Create a **public** bucket in **B2**. The bucket page shows the address.",
+                "Its public address is **https://bucket.s3.region.backblazeb2.com**.",
+                "Create an **application key** that can read and write this bucket only.",
+            ]
+            case .other: [
+                "Any storage that speaks the **S3 protocol** works, for example Garage or MinIO on your own server.",
+                "The bucket must be readable by everyone at an **https** address.",
+            ]
+            }
+        }
     }
 
     var provider = Provider.cloudflare

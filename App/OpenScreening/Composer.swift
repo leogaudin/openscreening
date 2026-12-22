@@ -14,42 +14,41 @@ struct Composer: View {
     var body: some View {
         if let current = cinema.draft {
             HStack(alignment: .top, spacing: 34) {
-                VStack(alignment: .leading, spacing: 16) {
-                    poster(current)
-                    HStack(spacing: 14) {
-                        Text("Cover").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
-                        Slider(value: draft.posterAt, in: 0...max(current.info.duration - 0.1, 0.1)) { editing in
-                            if !editing { Task { await cinema.refreshPoster() } }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        poster(current)
+                        HStack(spacing: 14) {
+                            Text("Cover").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
+                            Slider(value: draft.posterAt, in: 0...max(current.info.duration - 0.1, 0.1)) { editing in
+                                if !editing { Task { await cinema.refreshPoster() } }
+                            }
+                            .tint(Palette.bulb).accessibilityLabel("Cover picture position")
+                            Text(clock(current.posterAt)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Palette.quiet)
                         }
-                        .tint(Palette.bulb).accessibilityLabel("Cover picture position")
-                        Text(clock(current.posterAt)).font(.system(size: 12).monospacedDigit()).foregroundStyle(Palette.quiet)
-                    }
-                    Text(facts(current)).font(.system(size: 12)).foregroundStyle(Palette.quiet)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity)
-
-                VStack(alignment: .leading, spacing: 18) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 18) {
+                        HStack(spacing: 12) {
                             Field(name: "Title", text: draft.title)
                             Field(name: "By", text: draft.by, hint: "You or your studio")
-                            Field(name: "Note", text: draft.note, hint: "Shown under the title")
-                            captions(current)
-                            audience(current)
                         }
-                        .padding(2)
+                        Field(name: "Note", text: draft.note, hint: "Shown under the title")
+                        Text(facts(current)).font(.system(size: 12)).foregroundStyle(Palette.quiet)
                     }
-                    .scrollIndicators(.never)
+                    .padding(2)
+                }
+                .scrollIndicators(.never).scrollClipDisabled()
+
+                VStack(alignment: .leading, spacing: 20) {
+                    audience(current)
+                    captions(current)
+                    Spacer(minLength: 0)
                     if cinema.storage == nil {
-                        Button("Connect storage") { cinema.isSettingUp = true }.buttonStyle(Primary(large: true)).frame(maxWidth: .infinity)
+                        Button("Connect storage") { cinema.isSettingUp = true }.buttonStyle(Primary(large: true))
                     } else {
                         Button("Start the screening") { cinema.start() }
-                            .buttonStyle(Primary(large: true)).keyboardShortcut(.defaultAction).frame(maxWidth: .infinity)
+                            .buttonStyle(Primary(large: true)).keyboardShortcut(.defaultAction)
                             .disabled(current.title.isEmpty || (current.kind == .password && current.password.count < 8))
                     }
                 }
-                .frame(width: 350)
+                .frame(width: 340)
             }
             .padding(.horizontal, 36).padding(.top, 14).padding(.bottom, 30)
             .fileImporter(isPresented: $isAddingCaptions, allowedContentTypes: [.init(filenameExtension: "srt")!, .init(filenameExtension: "vtt")!], allowsMultipleSelection: true) {
@@ -73,6 +72,7 @@ struct Composer: View {
             if let poster = current.poster { Image(nsImage: poster).resizable().aspectRatio(contentMode: .fit) }
         }
         .aspectRatio(max(0.9, Double(current.info.width) / Double(max(current.info.height, 1))), contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: 400)
         .overlay {
             Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(.white)
                 .offset(x: 2).frame(width: 74, height: 74).background(.ultraThinMaterial, in: .circle).environment(\.colorScheme, .dark)
