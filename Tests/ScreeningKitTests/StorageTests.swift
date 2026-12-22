@@ -3,6 +3,14 @@ import Testing
 @testable import ScreeningKit
 
 @Suite struct StorageTests {
+    @Test func aBodyAlwaysHasASignedContentType() {
+        // Without one the system adds its own, and Amazon S3 answers SignatureDoesNotMatch.
+        let s = Storage(endpoint: URL(string: "https://s3.example.com")!, region: "auto", bucket: "films", accessKey: "a", secretKey: "b", publicBase: URL(string: "https://films.example.com")!)
+        let r = s.sign("POST", "f.bin", query: ["uploadId": "1"], headers: [:], body: Data("x".utf8), date: .now)
+        #expect(r.value(forHTTPHeaderField: "content-type") != nil)
+        #expect(r.value(forHTTPHeaderField: "authorization")!.contains("SignedHeaders=content-type;"))
+    }
+
     @Test func addressesAreEscapedOnce() {
         let s = Storage(endpoint: URL(string: "http://localhost:3900")!, region: "garage", bucket: "films", accessKey: "a", secretKey: "b", publicBase: URL(string: "https://x.test")!)
         let r = s.sign("PUT", "été.files/a b.bin", query: ["uploadId": "a+b/c="], headers: [:], body: Data(), date: Date(timeIntervalSince1970: 0))

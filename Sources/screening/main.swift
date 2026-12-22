@@ -14,8 +14,11 @@ Usage: screening <film> [options]
   --4k                  Also offer 4K, when the film has it
   --out <folder>        Only convert and encrypt into this folder, upload nothing
 
+  --check               Test the storage and stop
+
 Storage, from the environment:
   S3_ENDPOINT  S3_REGION  S3_BUCKET  S3_ACCESS_KEY  S3_SECRET_KEY  PUBLIC_URL
+  S3_SESSION_TOKEN, only for temporary keys
 """
 
 struct Stop: Error { var text: String }
@@ -38,6 +41,9 @@ func run() async throws {
         case "--open": access = .open
         case "--password": access = .password(try value())
         case "--4k": ladder = .ultra
+        case "--check":
+            try await Storage(environment: ProcessInfo.processInfo.environment).check()
+            return print("Viewers can reach this storage.")
         case "--out": out = URL(filePath: try value())
         case _ where a.hasPrefix("-"): throw Stop(text: "unknown option \(a)\n\n\(help)")
         default: film = URL(filePath: a)

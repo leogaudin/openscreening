@@ -8,12 +8,14 @@ public struct Storage: Sendable {
     public var bucket: String
     public var accessKey: String
     public var secretKey: String
+    /// Only for temporary keys.
+    public var sessionToken: String?
     /// Where viewers reach the bucket, for example `https://films.example.com`.
     public var publicBase: URL
 
-    public init(endpoint: URL, region: String, bucket: String, accessKey: String, secretKey: String, publicBase: URL) {
+    public init(endpoint: URL, region: String, bucket: String, accessKey: String, secretKey: String, sessionToken: String? = nil, publicBase: URL) {
         (self.endpoint, self.region, self.bucket) = (endpoint, region, bucket)
-        (self.accessKey, self.secretKey, self.publicBase) = (accessKey, secretKey, publicBase)
+        (self.accessKey, self.secretKey, self.sessionToken, self.publicBase) = (accessKey, secretKey, sessionToken, publicBase)
     }
 
     public struct Failure: LocalizedError, Equatable {
@@ -32,6 +34,7 @@ public struct Storage: Sendable {
     }
 
     static let partSize = 16 * 1024 * 1024
+    static let atOnce = 4
     static let everyoneMayKeep = "public, max-age=31536000, immutable"
 
     // MARK: Requests
@@ -56,12 +59,26 @@ public struct Storage: Sendable {
         let (answer, _) = try await send("POST", key, query: ["uploads": ""], headers: ["content-type": type, "cache-control": Self.everyoneMayKeep])
         guard let upload = Self.tag("UploadId", in: answer) else { throw Failure(status: 200, code: "NoUploadId") }
         do {
-            var tags: [String] = []
-            while let part = try handle.read(upToCount: Self.partSize), !part.isEmpty {
-                let number = tags.count + 1
-                let (_, response) = try await send("PUT", key, query: ["partNumber": "\(number)", "uploadId": upload], body: part)
-                tags.append(response.value(forHTTPHeaderField: "ETag") ?? "")
-                sent(part.count)
+            let tags = try await withThrowingTaskGroup(of: (Int, String).self) { group in
+                var tags: [Int: String] = [:], number = 0
+                // A few parts at a time fill the line better than one after the other.
+                while number < Self.atOnce, try addPart() {}
+                while let (done, tag) = try await group.next() {
+                    tags[done] = tag
+                    _ = try addPart()
+                }
+                return tags.sorted { $0.key < $1.key }.map(\.value)
+
+                func addPart() throws -> Bool {
+                    guard let part = try handle.read(upToCount: Self.partSize), !part.isEmpty else { return false }
+                    number += 1
+                    group.addTask { [number] in
+                        let (_, response) = try await send("PUT", key, query: ["partNumber": "\(number)", "uploadId": upload], body: part)
+                        sent(part.count)
+                        return (number, response.value(forHTTPHeaderField: "ETag") ?? "")
+                    }
+                    return true
+                }
             }
             let list = tags.enumerated().map { "<Part><PartNumber>\($0 + 1)</PartNumber><ETag>\($1)</ETag></Part>" }.joined()
             let (end, _) = try await send("POST", key, query: ["uploadId": upload], body: Data("<CompleteMultipartUpload>\(list)</CompleteMultipartUpload>".utf8))
@@ -126,9 +143,12 @@ public struct Storage: Sendable {
         let day = String(stamp.prefix(8))
         let hash = Self.hex(SHA256.hash(data: body))
         var all = headers
+        // The system adds a content type to any request with a body, and Amazon refuses one that isn't signed.
+        if !body.isEmpty, all["content-type"] == nil { all["content-type"] = "application/octet-stream" }
         all["host"] = endpoint.host()! + (endpoint.port.map { ":\($0)" } ?? "")
         all["x-amz-date"] = stamp
         all["x-amz-content-sha256"] = hash
+        all["x-amz-security-token"] = sessionToken
         let names = all.keys.sorted()
         let canonical = [method, base + path, queryText, names.map { "\($0):\(all[$0]!)\n" }.joined(), names.joined(separator: ";"), hash].joined(separator: "\n")
         let scope = "\(day)/\(region)/s3/aws4_request"
@@ -175,6 +195,6 @@ extension Storage {
             throw Missing(names: missing.isEmpty ? ["S3_ENDPOINT", "PUBLIC_URL"] : missing)
         }
         self.init(endpoint: endpoint, region: e["S3_REGION"] ?? "auto", bucket: e["S3_BUCKET"]!,
-                  accessKey: e["S3_ACCESS_KEY"]!, secretKey: e["S3_SECRET_KEY"]!, publicBase: base)
+                  accessKey: e["S3_ACCESS_KEY"]!, secretKey: e["S3_SECRET_KEY"]!, sessionToken: e["S3_SESSION_TOKEN"], publicBase: base)
     }
 }
