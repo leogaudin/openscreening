@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b0b0d">
-<title>%TITLE%</title>
+<meta http-equiv="content-security-policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; media-src blob:; connect-src 'self' blob:; worker-src blob:; base-uri 'none'; form-action 'none'">
+%HEAD%
 <style>:root {
   --paper: #0b0b0d; --ink: #f4f2ee; --quiet: rgb(244 242 238 / .58); --line: rgb(244 242 238 / .14);
   --glass: rgb(20 20 23 / .62); --accent: #ffc83a; --round: 14px;
@@ -55,7 +56,7 @@ time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--quiet);
 #menu button:hover { background: rgb(255 255 255 / .12) }
 #menu button[aria-checked=true]::after { content: "✓" }
 @container (max-width: 480px) { #bar .wide { display: none } #bar { inset: auto 8px 8px } #poster i { width: 60px; height: 60px } #poster svg { width: 22px; margin-left: 4px } }
-@media (max-width: 600px) { main { padding: 0 } #stage { border-radius: 0 } footer { padding: 0 18px } }
+@media (max-width: 600px) { main { padding: 0 } #stage { border-radius: 0 } footer { padding: 0 18px } #notes { width: calc(100% - 24px) } }
 
 footer { position: relative; width: min(100%, calc((100vh - 170px) * var(--shape, 1.7778))); display: flex; align-items: flex-end; justify-content: space-between; gap: 24px }
 h1 { font-size: clamp(20px, 2.4vw, 28px); font-weight: 640; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance }
@@ -74,10 +75,38 @@ footer a:hover { color: var(--ink) }
 .shake { animation: shake .35s }
 @keyframes shake { 25% { transform: translateX(-7px) } 50% { transform: translateX(6px) } 75% { transform: translateX(-3px) } }
 
+/* Notes: beside the film when there is room, below it when there is not. */
+#notes { display: flex; flex-direction: column; gap: 14px; width: min(100%, calc((100vh - 170px) * var(--shape, 1.7778))); padding: 16px; border-radius: var(--round); background: rgb(20 20 23 / .55); box-shadow: inset 0 0 0 1px var(--line); font-size: 14px }
+#list { list-style: none; padding: 0; overflow: auto; flex: 1 1 auto; min-height: 88px }
+#list:empty, #list:not(:empty) + #hint { display: none }
+#list li { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line) }
+#list button { padding: 0; font-variant-numeric: tabular-nums; color: var(--accent) }
+#list button + span { overflow-wrap: anywhere; white-space: pre-line }
+#list .drop { color: var(--quiet); padding: 0 4px }
+#hint { color: var(--quiet); flex: 1 }
+#notes label { color: var(--quiet); font-size: 13px }
+#notes output { color: var(--accent); font-variant-numeric: tabular-nums }
+#write, #send { display: grid; gap: 9px }
+#send { grid-template-columns: 1fr auto }
+#copy { padding: 0 16px; height: auto }
+#sent { grid-column: 1 / -1 }
+#notes textarea, #notes input { width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: rgb(255 255 255 / .08); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 16px; resize: none }
+#write button, #copy { height: 40px; border-radius: 10px; background: rgb(255 255 255 / .12); font-weight: 600 }
+#copy { background: var(--ink); color: #111 }
+#sent { color: var(--quiet); font-size: 13px }
+#sent:empty { display: none }
+#seek i { position: absolute; top: 3px; width: 4px; height: 6px; margin-left: -2px; border-radius: 2px; background: var(--accent) }
+@media (min-width: 900px) {
+  .noting main { grid-template-columns: minmax(0, 1fr) 320px; justify-content: center }
+  .noting #stage { width: min(100%, calc((100vh - 170px) * var(--shape, 1.7778))) }
+  .noting #notes { width: 100%; grid-area: 1 / 2 / 3; align-self: stretch; height: 0; min-height: max(100%, min(500px, 100vh - 60px)) }
+  .noting footer { grid-area: 2 / 1; align-self: start }
+}
+
 /* Inside another site: only the film. */
 .embed main { padding: 0 }
 .embed #stage { width: 100%; height: 100vh; aspect-ratio: auto; border-radius: 0; box-shadow: none }
-.embed footer, .embed #glow { display: none }
+.embed footer, .embed #glow, .embed #notes, .embed #note { display: none }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
 </style>
 <div id="glow"></div>
@@ -90,6 +119,7 @@ footer a:hover { color: var(--ink) }
       <div id="seek" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0"><div id="loaded"></div><div id="played"></div></div>
       <time id="time"></time>
       <button id="sound" class="wide"></button>
+      <button id="note" aria-label="Notes" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6.500L8 20.500V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 11h8"/></svg></button>
       <button id="captions" aria-label="Captions" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 10.500a2 2 0 1 0 0 3M17 10.500a2 2 0 1 0 0 3"/></svg></button>
       <button id="quality" class="wide" aria-label="Quality" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.500"/><circle cx="9" cy="16" r="2.500"/></svg></button>
       <button id="full" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
@@ -97,6 +127,20 @@ footer a:hover { color: var(--ink) }
     <div id="menu" role="menu" hidden></div>
     <p id="trouble" hidden>The film could not be loaded. Check your connection and reload.</p>
   </div>
+  <aside id="notes" aria-label="Notes" hidden>
+    <ol id="list"></ol>
+    <p id="hint">Pause where something should change, and write it down.</p>
+    <form id="write">
+      <label for="text">At <output id="when">0:00.00</output></label>
+      <textarea id="text" rows="2" required placeholder="What should change?"></textarea>
+      <button>Add note</button>
+    </form>
+    <div id="send" hidden>
+      <input id="name" placeholder="Your name" aria-label="Your name" autocomplete="name">
+      <button id="copy"></button>
+      <p id="sent" role="status"></p>
+    </div>
+  </aside>
   <footer><div><h1 id="title"></h1><p id="by"></p></div></footer>
 </main>
 <section id="gate" hidden>
@@ -173,6 +217,74 @@ const clock = (s) => {
 
 // 1920 x 800 is a 1080p film. Must match Ladder.size in Encoder.swift.
 const sizeName = (w, h) => { const size = Math.max(Math.min(w, h), Math.round((Math.max(w, h) * 9) / 16)); return size >= 2160 ? "4K" : size + "p"; };
+
+// ---- Notes. They stay in this browser until the viewer sends them, as text that Notes.swift can read.
+
+function notes(details, video) {
+  const panel = $("notes"), store = "openscreening notes " + location.pathname;
+  const exact = (s) => { const t = Math.round(s * 100); return clock(Math.floor(t / 100)) + "." + String(t % 100).padStart(2, "0"); };
+  let list = [], at = 0;
+  // Browsers can refuse storage, for example in private windows: then the notes last as long as the page.
+  try { list = JSON.parse(localStorage.getItem(store)) ?? []; $("name").value = localStorage.getItem("openscreening name") ?? ""; } catch {}
+
+  const draw = () => {
+    list.sort((a, b) => a.time - b.time);
+    $("list").replaceChildren(...list.map((note) => {
+      const row = document.createElement("li"), go = document.createElement("button"), text = document.createElement("span"), drop = document.createElement("button");
+      go.textContent = clock(note.time);
+      go.onclick = () => { video.pause(); video.currentTime = note.time; };
+      text.textContent = note.text;
+      Object.assign(drop, { textContent: "×", className: "drop", onclick: () => { list.splice(list.indexOf(note), 1); draw(); } });
+      drop.setAttribute("aria-label", "Remove the note at " + clock(note.time));
+      row.append(go, text, drop);
+      return row;
+    }));
+    $("seek").querySelectorAll("i").forEach((dot) => dot.remove());
+    $("seek").append(...list.map((note) => { const dot = document.createElement("i"); dot.style.left = (100 * note.time) / details.duration + "%"; return dot; }));
+    $("send").hidden = !list.length;
+    $("sent").textContent = "";
+    try { localStorage.setItem(store, JSON.stringify(list)); } catch {}
+  };
+  const moment = () => { at = video.currentTime; $("when").textContent = exact(at); };
+  const message = () => [`Notes on “${details.title}”`, "", ...list.map((n) => exact(n.time) + "  " + n.text.replace(/\s*\n\s*/g, " ")), ...($("name").value.trim() ? ["— " + $("name").value.trim()] : [])].join("\n");
+
+  $("write").onsubmit = (e) => {
+    e.preventDefault();
+    list.push({ time: at, text: $("text").value.trim() });
+    $("text").value = "";
+    draw();
+  };
+  $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("write").requestSubmit(); } if (e.key === "Escape") toggle(); };
+  // Typing while the film runs notes the moment the viewer started to write.
+  $("text").oninput = () => { if (!video.paused) { video.pause(); moment(); } };
+  $("name").onchange = () => { try { localStorage.setItem("openscreening name", $("name").value); } catch {} };
+  const canShare = !!navigator.share && matchMedia("(pointer: coarse)").matches;
+  $("copy").textContent = canShare ? "Send notes" : "Copy notes";
+  $("copy").onclick = async () => {
+    try {
+      canShare ? await navigator.share({ text: message() }) : await navigator.clipboard.writeText(message());
+      $("sent").textContent = canShare ? "Sent." : `Copied. Paste them in a message${details.by ? " to " + details.by : ""}.`;
+    } catch (e) {
+      if (e.name !== "AbortError") $("sent").textContent = "Your browser didn't allow it. Select the notes and copy them.";
+    }
+  };
+  video.addEventListener("pause", moment);
+  video.addEventListener("seeked", () => { if (video.paused) moment(); });
+  $("note").hidden = false;
+
+  const toggle = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    panel.hidden = !panel.hidden;
+    root.classList.toggle("noting", !panel.hidden);
+    $("note").setAttribute("aria-pressed", !panel.hidden);
+    if (panel.hidden) return;
+    video.pause();
+    moment();
+    $("text").focus();
+  };
+  draw();
+  return toggle;
+}
 
 function show(details) {
   const video = $("video"), stage = $("stage");
@@ -260,6 +372,9 @@ function show(details) {
   };
   $("full").onclick = full;
 
+  const noting = details.asksForNotes ? notes(details, video) : () => {};
+  $("note").onclick = noting;
+
   let timer;
   function wake() {
     root.classList.remove("idle");
@@ -268,10 +383,10 @@ function show(details) {
   }
   stage.onpointermove = stage.onpointerdown = wake;
   document.onkeydown = (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
     const onButton = e.target.tagName === "BUTTON";
     const act = {
-      " ": () => !onButton && toggle(), k: toggle, f: full, m: $("sound").onclick, c: captions,
+      " ": () => !onButton && toggle(), k: toggle, f: full, m: $("sound").onclick, c: captions, n: noting,
       ArrowLeft: () => (video.currentTime -= 5), ArrowRight: () => (video.currentTime += 5), j: () => (video.currentTime -= 10), l: () => (video.currentTime += 10),
       Escape: () => ($("menu").hidden = true),
     }[e.key];

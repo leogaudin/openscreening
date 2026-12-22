@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Opens the app in a given state and takes a picture of its window:
 ///
-///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage
+///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience
 ///                   -debugFilm <file> -debugFilms <folder> -debugSnapshot <name> -debugSize 1120x740 -appearance dark|light
 ///                   -debugStart YES to really convert and upload, with the storage from the S3_ variables
 ///
@@ -46,7 +46,7 @@ enum Debug {
         if let size = defaults.string(forKey: "debugSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             NSApp.windows.first { $0.isVisible }?.setContentSize(CGSize(width: size[0], height: size[1]))
         }
-        if stage == "foyer", let folder = defaults.string(forKey: "debugFilms") { await fill(cinema, from: URL(fileURLWithPath: folder)) }
+        if ["foyer", "notes", "audience"].contains(stage), let folder = defaults.string(forKey: "debugFilms") { await fill(cinema, from: URL(fileURLWithPath: folder)) }
         if let film = defaults.string(forKey: "debugFilm") {
             await cinema.open(URL(fileURLWithPath: film))
             cinema.draft?.title = defaults.string(forKey: "debugTitle") ?? cinema.draft?.title ?? ""
@@ -76,7 +76,19 @@ enum Debug {
         }
         guard let name = defaults.string(forKey: "debugSnapshot") else { return }
         try? await Task.sleep(for: .milliseconds(1800))
-        snapshot(name)
+        if let film = cinema.films.first, stage == "notes" || stage == "audience" {
+            let sample = "0:02.40 The title is too small on a phone\n0:05.10 Love this shot, can it stay a second longer?\n— Anna\n0:09.80 Music comes in too early\n— Bo"
+            try? cinema.library.save(Note.parse(sample), for: film)
+            let view = stage == "notes" ? AnyView(NotesSheet(library: cinema.library, film: film)) : AnyView(AudienceSheet(cinema: cinema, film: film))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+            window.appearance = NSAppearance(named: defaults.string(forKey: "appearance") == "light" ? .aqua : .darkAqua)
+            window.styleMask = [.borderless]
+            window.orderFront(nil)
+            try? await Task.sleep(for: .milliseconds(800))
+            snapshot(name, of: window)
+        } else {
+            snapshot(name, of: NSApp.windows.first { $0.isVisible })
+        }
         NSApp.terminate(nil)
     }
 
@@ -88,15 +100,15 @@ enum Debug {
             let title = clip.deletingPathExtension().lastPathComponent.replacing(#/^\d+ /#, with: "")
             let bytes = Int(info.duration * 1_450_000)
             let rendition = Rendition(file: "1080.bin", width: 1920, height: 1080, codecs: "", peak: 0, average: 0, header: Data(), pieces: [.init(offset: 0, length: bytes, duration: info.duration)])
-            let details = Details(title: title, by: "", note: "", duration: info.duration, width: info.width, height: info.height, poster: poster, captions: [], renditions: [rendition])
+            let details = Details(title: title, by: "", note: "", duration: info.duration, width: info.width, height: info.height, frameRate: info.frameRate, asksForNotes: true, poster: poster, captions: [], renditions: [rendition])
             let kind: Access = [.link, .password("x"), .open][i % 3]
             _ = try? cinema.library.add(Prepared(slug: "demo-\(i)", folder: folder, vault: vault, details: details), access: kind, page: URL(string: "https://films.example.com/demo-\(i)")!)
         }
         cinema.reload()
     }
 
-    private static func snapshot(_ name: String) {
-        guard let main = NSApp.windows.first(where: { $0.isVisible }), let frame = (main.attachedSheet ?? main).contentView?.superview,
+    private static func snapshot(_ name: String, of window: NSWindow?) {
+        guard let window, let frame = (window.attachedSheet ?? window).contentView?.superview,
               let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { return }
         frame.cacheDisplay(in: frame.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: temporary.appending(path: name + ".png"))

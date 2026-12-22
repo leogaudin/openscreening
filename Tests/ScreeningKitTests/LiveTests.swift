@@ -45,6 +45,15 @@ private let environment = ProcessInfo.processInfo.environment
         let page = String(decoding: try await URLSession.shared.data(from: storage.link(ready.slug)).0, as: UTF8.self)
         #expect(page.contains("\"lock\"") && !page.contains("Zanzibar"))
 
+        // Open to everyone, chat apps get the title and the cover. Closed again, both are gone.
+        let cover = "\(ready.slug).files/cover.jpg", body = { String(decoding: try await URLSession.shared.data(from: storage.link(ready.slug)).0, as: UTF8.self) }
+        let open = try await library.change(changed, access: .open, on: storage)
+        #expect(try await body().contains("og:title\" content=\"Zanzibar 1964\""))
+        #expect(try await modified(cover) != nil)
+        _ = try await library.change(open, access: .link, on: storage)
+        #expect(try await !body().contains("Zanzibar"))
+        #expect(try await modified(cover) == nil)
+
         try await library.remove(changed, from: storage)
         #expect(try await storage.list(ready.slug).isEmpty)
         #expect(library.films.isEmpty)

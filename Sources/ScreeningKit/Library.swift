@@ -87,12 +87,22 @@ public final class Library: @unchecked Sendable {
 
     public func poster(_ film: Film) -> Data? { try? read(film).poster }
 
+    public func frameRate(_ film: Film) -> Double { (try? read(film).frameRate) ?? 25 }
+
+    /// The notes that came back about a film.
+    public func notes(_ film: Film) -> [Note] {
+        (try? Data(contentsOf: notesFile(film))).flatMap { try? JSONDecoder().decode([Note].self, from: $0) } ?? []
+    }
+
+    public func save(_ notes: [Note], for film: Film) throws {
+        try JSONEncoder().encode(notes).write(to: notesFile(film), options: .atomic)
+    }
+
     /// Writes a new page for a film that is already online. The video files stay as they are.
     public func change(_ film: Film, access: Access, on storage: Storage) async throws -> Film {
         guard let master = secrets.load(film.id.uuidString) else { throw VaultError.badKey }
         let ready = Prepared(slug: film.slug, folder: folder, vault: try Vault(master: master), details: try read(film))
-        let (html, _) = try Studio.page(ready, access: access)
-        try await storage.put(try Studio.gzip(html), key: film.slug, type: "text/html; charset=utf-8", cache: "no-cache", gzip: true)
+        _ = try await Studio.publish(ready, access: access, to: storage)
         var new = film
         new.kind = access.kind
         try change { list in list = list.map { $0.id == film.id ? new : $0 } }
@@ -104,10 +114,11 @@ public final class Library: @unchecked Sendable {
         try await storage.delete(film.slug)
         for key in try await storage.list(film.slug + ".files/").keys { try await storage.delete(key) }
         try change { $0.removeAll { $0.id == film.id } }
-        try? FileManager.default.removeItem(at: details(film))
+        for file in [details(film), notesFile(film)] { try? FileManager.default.removeItem(at: file) }
         secrets.remove(film.id.uuidString)
     }
 
+    private func notesFile(_ film: Film) -> URL { folder.appending(path: film.id.uuidString + ".notes.json") }
     private func details(_ film: Film) -> URL { folder.appending(path: film.id.uuidString + ".json") }
     private func read(_ film: Film) throws -> Details { try JSONDecoder().decode(Details.self, from: Data(contentsOf: details(film))) }
 

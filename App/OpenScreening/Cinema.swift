@@ -16,6 +16,7 @@ struct Draft {
     var posterAt: Double
     var poster: NSImage?
     var isUltra = false
+    var asksForNotes = false
 
     var ladder: Ladder { isUltra ? .ultra : .standard }
 
@@ -184,7 +185,8 @@ final class Cinema {
             do {
                 try Self.checkRoom(for: draft)
                 let ready = try await Studio(encoder: Encoder(ladder: draft.ladder)).prepare(
-                    draft.source, title: draft.title, by: draft.by, note: draft.note, captions: draft.captions, posterAt: draft.posterAt, named: draft.kind == .open, into: folder
+                    draft.source, title: draft.title, by: draft.by, note: draft.note, captions: draft.captions, posterAt: draft.posterAt,
+                    asksForNotes: draft.asksForNotes, named: draft.kind == .open, into: folder
                 ) { share in Task { @MainActor in if case .converting = self.job { self.job = .converting(share) } } }
                 converted = ready
                 try await upload(ready, access: draft.access, to: storage)

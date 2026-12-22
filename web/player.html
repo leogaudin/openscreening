@@ -4,7 +4,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0b0b0d">
-<title>%TITLE%</title>
+<meta http-equiv="content-security-policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src blob:; media-src blob:; connect-src 'self' blob:; worker-src blob:; base-uri 'none'; form-action 'none'">
+%HEAD%
 <style>/*CSS*/</style>
 <div id="glow"></div>
 <main id="page" hidden>
@@ -16,6 +17,7 @@
       <div id="seek" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0"><div id="loaded"></div><div id="played"></div></div>
       <time id="time"></time>
       <button id="sound" class="wide"></button>
+      <button id="note" aria-label="Notes" aria-pressed="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6.500L8 20.500V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 11h8"/></svg></button>
       <button id="captions" aria-label="Captions" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 10.500a2 2 0 1 0 0 3M17 10.500a2 2 0 1 0 0 3"/></svg></button>
       <button id="quality" class="wide" aria-label="Quality" aria-haspopup="menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.500"/><circle cx="9" cy="16" r="2.500"/></svg></button>
       <button id="full" aria-label="Full screen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
@@ -23,6 +25,20 @@
     <div id="menu" role="menu" hidden></div>
     <p id="trouble" hidden>The film could not be loaded. Check your connection and reload.</p>
   </div>
+  <aside id="notes" aria-label="Notes" hidden>
+    <ol id="list"></ol>
+    <p id="hint">Pause where something should change, and write it down.</p>
+    <form id="write">
+      <label for="text">At <output id="when">0:00.00</output></label>
+      <textarea id="text" rows="2" required placeholder="What should change?"></textarea>
+      <button>Add note</button>
+    </form>
+    <div id="send" hidden>
+      <input id="name" placeholder="Your name" aria-label="Your name" autocomplete="name">
+      <button id="copy"></button>
+      <p id="sent" role="status"></p>
+    </div>
+  </aside>
   <footer><div><h1 id="title"></h1><p id="by"></p></div></footer>
 </main>
 <section id="gate" hidden>

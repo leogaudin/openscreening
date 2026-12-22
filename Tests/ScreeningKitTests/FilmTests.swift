@@ -176,7 +176,7 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), secrets = Memory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let vault = try Vault()
-        let details = Details(title: "A", by: "", note: "", duration: 1, width: 16, height: 9, poster: Data([1]), captions: [], renditions: [])
+        let details = Details(title: "A", by: "", note: "", duration: 1, width: 16, height: 9, frameRate: 25, asksForNotes: true, poster: Data([1]), captions: [], renditions: [])
         let film = try Library(folder: folder, secrets: secrets).add(Prepared(slug: "a-1", folder: folder, vault: vault, details: details), access: .link, page: URL(string: "https://x.test/a-1")!)
         let again = try Library(folder: folder, secrets: secrets)
         #expect(again.films == [film])

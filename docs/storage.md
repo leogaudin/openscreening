@@ -7,6 +7,9 @@ Use a new bucket only for films, and a key that only opens that bucket.
 
 ## Cloudflare R2
 
+The easiest to start with: in December 2026 the first 10 GB are free, more costs $0.015 per GB a month, and views cost
+nothing ([prices](https://developers.cloudflare.com/r2/pricing/)). A 90-minute film in 1080p takes about 8 GB.
+
 1. In the Cloudflare dashboard, open **R2** and create a bucket.
 2. In the bucket's settings, connect a **custom domain**, for example `films.example.com`. This is the public address.
    The `r2.dev` address also works for a try, but Cloudflare limits its speed.

@@ -20,6 +20,8 @@ bucket in your own account. The page plays it in any current browser.
   encrypted before it leaves the Mac, so your storage holds nothing it can play.
 - **Sharp.** Up to 4K, with the quality following the viewer's connection. Wide screen, vertical and HDR films work.
 - **Clean.** Your film, your title, captions, and nothing else. No logo, no suggestions, no tracking.
+- **Notes from viewers.** Send a cut and ask for notes. Viewers write about any moment and send you the text; paste it in
+  the app to get markers for DaVinci Resolve or a spreadsheet.
 - **Anywhere.** Works as a page, or embedded in your own site.
 
 <img src="docs/page.jpg" alt="A film's page" width="820">

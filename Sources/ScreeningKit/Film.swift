@@ -28,6 +28,9 @@ public struct Details: Codable, Sendable, Equatable {
     public var duration: Double
     public var width: Int
     public var height: Int
+    public var frameRate: Double
+    /// Viewers can write notes about moments of the film.
+    public var asksForNotes: Bool
     /// JPEG.
     public var poster: Data
     public var captions: [Captions]
@@ -51,6 +54,7 @@ public struct Prepared: Sendable {
     public var vault: Vault
     public var details: Details
 
+    var coverKey: String { slug + ".files/cover.jpg" }
     public var bytes: Int { details.renditions.reduce(0) { $0 + ($1.pieces.last.map { $0.offset + $0.length } ?? 0) } }
 }
 
@@ -61,7 +65,7 @@ public struct Studio: Sendable {
     /// Converts and encrypts a film into `folder`. Nothing is uploaded yet. `named` puts the title in the address, which
     /// everybody who sees the link or the storage can read.
     public func prepare(_ film: URL, title: String, by: String = "", note: String = "", captions: [Captions] = [], posterAt: Double? = nil,
-                        named: Bool = false, into folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Prepared {
+                        asksForNotes: Bool = false, named: Bool = false, into folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Prepared {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let vault = try Vault()
         let info = try await Encoder.inspect(film)
@@ -74,12 +78,12 @@ public struct Studio: Sendable {
         let poster = try await Self.poster(film, at: cover ?? 0)
         let details = Details(
             title: title, by: by, note: note, duration: info.duration, width: info.width, height: info.height,
-            poster: poster, captions: captions, renditions: renditions)
+            frameRate: info.frameRate, asksForNotes: asksForNotes, poster: poster, captions: captions, renditions: renditions)
         return Prepared(slug: Self.slug(named ? title : ""), folder: folder, vault: vault, details: details)
     }
 
-    /// The page and the secret part of the link, if there is one.
-    public static func page(_ film: Prepared, access: Access) throws -> (html: Data, fragment: String?) {
+    /// The page and the secret part of the link, if there is one. `address` is where the page will be, for link previews.
+    public static func page(_ film: Prepared, access: Access, address: URL? = nil) throws -> (html: Data, fragment: String?) {
         let sealed = try film.vault.sealDetails(JSONEncoder().encode(film.details))
         var envelope = Envelope(files: film.slug + ".files", details: sealed)
         var fragment: String?
@@ -92,10 +96,31 @@ public struct Studio: Sendable {
         coder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = String(decoding: try coder.encode(envelope), as: UTF8.self)
         let template = try String(contentsOf: Bundle.module.url(forResource: "player", withExtension: "html")!, encoding: .utf8)
-        // Only an open film shows its name to search engines and chat previews.
-        let shown = access == .open ? escape(film.details.title) : "Private screening"
-        let html = template.replacing(/%(TITLE|FILM)%/) { $0.1 == "TITLE" ? shown : json }
+        let head = head(film, access: access, address: address)
+        let html = template.replacing(/%(HEAD|FILM)%/) { $0.1 == "HEAD" ? head : json }
         return (Data(html.utf8), fragment)
+    }
+
+    /// Only an open film shows its name and cover to search engines and chat apps.
+    private static func head(_ film: Prepared, access: Access, address: URL?) -> String {
+        guard access == .open else { return "<title>Private screening</title>\n<meta name=\"robots\" content=\"noindex\">" }
+        let title = escape(film.details.title)
+        var lines = ["<title>\(title)</title>", "<meta property=\"og:title\" content=\"\(title)\">", "<meta property=\"og:type\" content=\"video.other\">"]
+        if !film.details.note.isEmpty { lines.append("<meta property=\"og:description\" content=\"\(escape(film.details.note))\">") }
+        if let address {
+            let cover = address.deletingLastPathComponent().appending(path: film.coverKey)
+            lines.append("<meta property=\"og:image\" content=\"\(escape(cover.absoluteString))\">\n<meta name=\"twitter:card\" content=\"summary_large_image\">")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Puts the page online, or replaces it. The cover is a file of its own only while everyone may watch.
+    static func publish(_ film: Prepared, access: Access, to storage: Storage) async throws -> String? {
+        let (html, fragment) = try page(film, access: access, address: storage.link(film.slug))
+        if access == .open { try await storage.put(film.details.poster, key: film.coverKey, type: "image/jpeg", cache: "no-cache") }
+        try await storage.put(try gzip(html), key: film.slug, type: "text/html; charset=utf-8", cache: "no-cache", gzip: true)
+        if access != .open { try await storage.delete(film.coverKey) }
+        return fragment
     }
 
     /// Files that arrived in an earlier try are not sent again.
@@ -114,8 +139,7 @@ public struct Studio: Sendable {
             }
         }
         // The page goes last: a link never leads to a film that is still on its way.
-        let (html, fragment) = try page(film, access: access)
-        try await storage.put(try gzip(html), key: film.slug, type: "text/html; charset=utf-8", cache: "no-cache", gzip: true)
+        let fragment = try await publish(film, access: access, to: storage)
         let link = storage.link(film.slug)
         return fragment.map { URL(string: link.absoluteString + "#" + $0)! } ?? link
     }

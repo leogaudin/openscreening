@@ -47,7 +47,7 @@ time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--quiet);
 #menu button:hover { background: rgb(255 255 255 / .12) }
 #menu button[aria-checked=true]::after { content: "✓" }
 @container (max-width: 480px) { #bar .wide { display: none } #bar { inset: auto 8px 8px } #poster i { width: 60px; height: 60px } #poster svg { width: 22px; margin-left: 4px } }
-@media (max-width: 600px) { main { padding: 0 } #stage { border-radius: 0 } footer { padding: 0 18px } }
+@media (max-width: 600px) { main { padding: 0 } #stage { border-radius: 0 } footer { padding: 0 18px } #notes { width: calc(100% - 24px) } }
 
 footer { position: relative; width: min(100%, calc((100vh - 170px) * var(--shape, 1.7778))); display: flex; align-items: flex-end; justify-content: space-between; gap: 24px }
 h1 { font-size: clamp(20px, 2.4vw, 28px); font-weight: 640; letter-spacing: -.02em; line-height: 1.2; text-wrap: balance }
@@ -66,8 +66,36 @@ footer a:hover { color: var(--ink) }
 .shake { animation: shake .35s }
 @keyframes shake { 25% { transform: translateX(-7px) } 50% { transform: translateX(6px) } 75% { transform: translateX(-3px) } }
 
+/* Notes: beside the film when there is room, below it when there is not. */
+#notes { display: flex; flex-direction: column; gap: 14px; width: min(100%, calc((100vh - 170px) * var(--shape, 1.7778))); padding: 16px; border-radius: var(--round); background: rgb(20 20 23 / .55); box-shadow: inset 0 0 0 1px var(--line); font-size: 14px }
+#list { list-style: none; padding: 0; overflow: auto; flex: 1 1 auto; min-height: 88px }
+#list:empty, #list:not(:empty) + #hint { display: none }
+#list li { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 9px 0; border-bottom: 1px solid var(--line) }
+#list button { padding: 0; font-variant-numeric: tabular-nums; color: var(--accent) }
+#list button + span { overflow-wrap: anywhere; white-space: pre-line }
+#list .drop { color: var(--quiet); padding: 0 4px }
+#hint { color: var(--quiet); flex: 1 }
+#notes label { color: var(--quiet); font-size: 13px }
+#notes output { color: var(--accent); font-variant-numeric: tabular-nums }
+#write, #send { display: grid; gap: 9px }
+#send { grid-template-columns: 1fr auto }
+#copy { padding: 0 16px; height: auto }
+#sent { grid-column: 1 / -1 }
+#notes textarea, #notes input { width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: rgb(255 255 255 / .08); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; font-size: 16px; resize: none }
+#write button, #copy { height: 40px; border-radius: 10px; background: rgb(255 255 255 / .12); font-weight: 600 }
+#copy { background: var(--ink); color: #111 }
+#sent { color: var(--quiet); font-size: 13px }
+#sent:empty { display: none }
+#seek i { position: absolute; top: 3px; width: 4px; height: 6px; margin-left: -2px; border-radius: 2px; background: var(--accent) }
+@media (min-width: 900px) {
+  .noting main { grid-template-columns: minmax(0, 1fr) 320px; justify-content: center }
+  .noting #stage { width: min(100%, calc((100vh - 170px) * var(--shape, 1.7778))) }
+  .noting #notes { width: 100%; grid-area: 1 / 2 / 3; align-self: stretch; height: 0; min-height: max(100%, min(500px, 100vh - 60px)) }
+  .noting footer { grid-area: 2 / 1; align-self: start }
+}
+
 /* Inside another site: only the film. */
 .embed main { padding: 0 }
 .embed #stage { width: 100%; height: 100vh; aspect-ratio: auto; border-radius: 0; box-shadow: none }
-.embed footer, .embed #glow { display: none }
+.embed footer, .embed #glow, .embed #notes, .embed #note { display: none }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }

@@ -11,6 +11,7 @@ Usage: screening <film> [options]
   --open                Anyone who finds the page can watch, and the title is in the address
   --password <text>     Ask for this password
                         Without either, the film opens only with the full link
+  --notes               Viewers can write notes about moments and send them to you
   --4k                  Also offer 4K, when the film has it
   --out <folder>        Only convert and encrypt into this folder, upload nothing
 
@@ -26,7 +27,7 @@ struct Stop: Error { var text: String }
 func run() async throws {
     var args = CommandLine.arguments.dropFirst()
     var film: URL?, out: URL?
-    var title: String?, by = "", note = "", captions: [Captions] = [], access = Access.link, ladder = Ladder.standard
+    var title: String?, by = "", note = "", captions: [Captions] = [], access = Access.link, ladder = Ladder.standard, asksForNotes = false
     while let a = args.popFirst() {
         func value() throws -> String {
             guard let v = args.popFirst() else { throw Stop(text: "\(a) needs a value") }
@@ -40,6 +41,7 @@ func run() async throws {
         case "--captions": captions.append(try Captions(file: URL(filePath: try value())))
         case "--open": access = .open
         case "--password": access = .password(try value())
+        case "--notes": asksForNotes = true
         case "--4k": ladder = .ultra
         case "--check":
             try await Storage(environment: ProcessInfo.processInfo.environment).check()
@@ -58,7 +60,7 @@ func run() async throws {
     let shown = Progress()
     let began = ContinuousClock.now
     let ready = try await Studio(encoder: Encoder(ladder: ladder)).prepare(
-        film, title: title ?? film.deletingPathExtension().lastPathComponent, by: by, note: note, captions: captions, named: access == .open, into: folder
+        film, title: title ?? film.deletingPathExtension().lastPathComponent, by: by, note: note, captions: captions, asksForNotes: asksForNotes, named: access == .open, into: folder
     ) { shown.show("Converting", $0) }
     let took = (ContinuousClock.now - began) / .seconds(1)
     shown.end("Converted \(Int(ready.details.duration)) s of film in \(took.formatted(.number.precision(.fractionLength(1)))) s: "

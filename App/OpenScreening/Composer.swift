@@ -43,6 +43,14 @@ struct Composer: View {
                 VStack(alignment: .leading, spacing: 20) {
                     Audience(kind: draft.kind, password: draft.password)
                     captions(current)
+                    Toggle(isOn: draft.asksForNotes) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Ask for notes").font(.system(size: 14, weight: .semibold))
+                            Text("Viewers can write about any moment and send it to you.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch).controlSize(.small).tint(Palette.bulb)
                     Spacer(minLength: 0)
                     if cinema.storage == nil {
                         Button("Connect storage") { cinema.isSettingUp = true }.buttonStyle(Primary(large: true))

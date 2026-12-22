@@ -55,6 +55,74 @@ const clock = (s) => {
 // 1920 x 800 is a 1080p film. Must match Ladder.size in Encoder.swift.
 const sizeName = (w, h) => { const size = Math.max(Math.min(w, h), Math.round((Math.max(w, h) * 9) / 16)); return size >= 2160 ? "4K" : size + "p"; };
 
+// ---- Notes. They stay in this browser until the viewer sends them, as text that Notes.swift can read.
+
+function notes(details, video) {
+  const panel = $("notes"), store = "openscreening notes " + location.pathname;
+  const exact = (s) => { const t = Math.round(s * 100); return clock(Math.floor(t / 100)) + "." + String(t % 100).padStart(2, "0"); };
+  let list = [], at = 0;
+  // Browsers can refuse storage, for example in private windows: then the notes last as long as the page.
+  try { list = JSON.parse(localStorage.getItem(store)) ?? []; $("name").value = localStorage.getItem("openscreening name") ?? ""; } catch {}
+
+  const draw = () => {
+    list.sort((a, b) => a.time - b.time);
+    $("list").replaceChildren(...list.map((note) => {
+      const row = document.createElement("li"), go = document.createElement("button"), text = document.createElement("span"), drop = document.createElement("button");
+      go.textContent = clock(note.time);
+      go.onclick = () => { video.pause(); video.currentTime = note.time; };
+      text.textContent = note.text;
+      Object.assign(drop, { textContent: "×", className: "drop", onclick: () => { list.splice(list.indexOf(note), 1); draw(); } });
+      drop.setAttribute("aria-label", "Remove the note at " + clock(note.time));
+      row.append(go, text, drop);
+      return row;
+    }));
+    $("seek").querySelectorAll("i").forEach((dot) => dot.remove());
+    $("seek").append(...list.map((note) => { const dot = document.createElement("i"); dot.style.left = (100 * note.time) / details.duration + "%"; return dot; }));
+    $("send").hidden = !list.length;
+    $("sent").textContent = "";
+    try { localStorage.setItem(store, JSON.stringify(list)); } catch {}
+  };
+  const moment = () => { at = video.currentTime; $("when").textContent = exact(at); };
+  const message = () => [`Notes on “${details.title}”`, "", ...list.map((n) => exact(n.time) + "  " + n.text.replace(/\s*\n\s*/g, " ")), ...($("name").value.trim() ? ["— " + $("name").value.trim()] : [])].join("\n");
+
+  $("write").onsubmit = (e) => {
+    e.preventDefault();
+    list.push({ time: at, text: $("text").value.trim() });
+    $("text").value = "";
+    draw();
+  };
+  $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("write").requestSubmit(); } if (e.key === "Escape") toggle(); };
+  // Typing while the film runs notes the moment the viewer started to write.
+  $("text").oninput = () => { if (!video.paused) { video.pause(); moment(); } };
+  $("name").onchange = () => { try { localStorage.setItem("openscreening name", $("name").value); } catch {} };
+  const canShare = !!navigator.share && matchMedia("(pointer: coarse)").matches;
+  $("copy").textContent = canShare ? "Send notes" : "Copy notes";
+  $("copy").onclick = async () => {
+    try {
+      canShare ? await navigator.share({ text: message() }) : await navigator.clipboard.writeText(message());
+      $("sent").textContent = canShare ? "Sent." : `Copied. Paste them in a message${details.by ? " to " + details.by : ""}.`;
+    } catch (e) {
+      if (e.name !== "AbortError") $("sent").textContent = "Your browser didn't allow it. Select the notes and copy them.";
+    }
+  };
+  video.addEventListener("pause", moment);
+  video.addEventListener("seeked", () => { if (video.paused) moment(); });
+  $("note").hidden = false;
+
+  const toggle = () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    panel.hidden = !panel.hidden;
+    root.classList.toggle("noting", !panel.hidden);
+    $("note").setAttribute("aria-pressed", !panel.hidden);
+    if (panel.hidden) return;
+    video.pause();
+    moment();
+    $("text").focus();
+  };
+  draw();
+  return toggle;
+}
+
 function show(details) {
   const video = $("video"), stage = $("stage");
   document.title = details.title;
@@ -141,6 +209,9 @@ function show(details) {
   };
   $("full").onclick = full;
 
+  const noting = details.asksForNotes ? notes(details, video) : () => {};
+  $("note").onclick = noting;
+
   let timer;
   function wake() {
     root.classList.remove("idle");
@@ -149,10 +220,10 @@ function show(details) {
   }
   stage.onpointermove = stage.onpointerdown = wake;
   document.onkeydown = (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
     const onButton = e.target.tagName === "BUTTON";
     const act = {
-      " ": () => !onButton && toggle(), k: toggle, f: full, m: $("sound").onclick, c: captions,
+      " ": () => !onButton && toggle(), k: toggle, f: full, m: $("sound").onclick, c: captions, n: noting,
       ArrowLeft: () => (video.currentTime -= 5), ArrowRight: () => (video.currentTime += 5), j: () => (video.currentTime -= 10), l: () => (video.currentTime += 10),
       Escape: () => ($("menu").hidden = true),
     }[e.key];
