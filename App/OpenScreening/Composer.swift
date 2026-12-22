@@ -7,12 +7,10 @@ struct Composer: View {
     @Bindable var cinema: Cinema
     @State private var isAddingCaptions = false
 
-    private var draft: Binding<Draft> {
-        Binding(get: { cinema.draft! }, set: { cinema.draft = $0 })
-    }
-
     var body: some View {
         if let current = cinema.draft {
+            // Fields may still be read while the film is being closed.
+            let draft = Binding(get: { cinema.draft ?? current }, set: { if cinema.draft != nil { cinema.draft = $0 } })
             HStack(alignment: .top, spacing: 34) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
@@ -30,14 +28,20 @@ struct Composer: View {
                             Field(name: "By", text: draft.by, hint: "You or your studio")
                         }
                         Field(name: "Note", text: draft.note, hint: "Shown under the title")
-                        Text(facts(current)).font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                        HStack {
+                            Text(facts(current)).font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                            Spacer()
+                            if Ladder.size(width: current.info.width, height: current.info.height) > 1080 {
+                                Toggle("Offer 4K", isOn: draft.isUltra).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)).tint(Palette.bulb)
+                            }
+                        }
                     }
                     .padding(2)
                 }
                 .scrollIndicators(.never).scrollClipDisabled()
 
                 VStack(alignment: .leading, spacing: 20) {
-                    audience(current)
+                    audience(current, draft)
                     captions(current)
                     Spacer(minLength: 0)
                     if cinema.storage == nil {
@@ -83,6 +87,7 @@ struct Composer: View {
 
     private func facts(_ d: Draft) -> String {
         "\(clock(d.info.duration)) · \(d.info.width) × \(d.info.height) · \(Int(d.info.frameRate.rounded())) frames/s" + (d.info.hasAudio ? "" : " · no sound")
+            + " · about \(d.ladder.bytes(for: d.info).formatted(.byteCount(style: .file))) online"
     }
 
     private func captions(_ current: Draft) -> some View {
@@ -98,7 +103,7 @@ struct Composer: View {
         }
     }
 
-    private func audience(_ current: Draft) -> some View {
+    private func audience(_ current: Draft, _ draft: Binding<Draft>) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Who can watch").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
             ForEach(Film.Kind.allCases, id: \.self) { kind in

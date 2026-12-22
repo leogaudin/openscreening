@@ -15,6 +15,9 @@ struct Draft {
     var captions: [Captions] = []
     var posterAt: Double
     var poster: NSImage?
+    var isUltra = false
+
+    var ladder: Ladder { isUltra ? .ultra : .standard }
 
     var access: Access {
         switch kind {
@@ -175,7 +178,7 @@ final class Cinema {
         work = Task {
             defer { try? FileManager.default.removeItem(at: folder) }
             do {
-                let ready = try await Studio().prepare(
+                let ready = try await Studio(encoder: Encoder(ladder: draft.ladder)).prepare(
                     draft.source, title: draft.title, by: draft.by, note: draft.note, captions: draft.captions, posterAt: draft.posterAt, named: draft.kind == .open, into: folder
                 ) { share in Task { @MainActor in if case .converting = self.job { self.job = .converting(share) } } }
                 job = .uploading(0)

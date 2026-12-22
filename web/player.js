@@ -52,6 +52,9 @@ const clock = (s) => {
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0");
 };
 
+// 1920 x 800 is a 1080p film. Must match Ladder.size in Encoder.swift.
+const sizeName = (w, h) => { const size = Math.max(Math.min(w, h), Math.round((Math.max(w, h) * 9) / 16)); return size >= 2160 ? "4K" : size + "p"; };
+
 function show(details) {
   const video = $("video"), stage = $("stage");
   document.title = details.title;
@@ -122,7 +125,7 @@ function show(details) {
   $("quality").onclick = () => {
     const menu = $("menu");
     if (!menu.hidden) return (menu.hidden = true);
-    const items = [[-1, "Auto"], ...hls.levels.map((l, i) => [i, Math.min(l.width, l.height) + "p"]).reverse()];
+    const items = [[-1, "Auto"], ...hls.levels.map((l, i) => [i, sizeName(l.width, l.height)]).reverse()];
     menu.replaceChildren(...items.map(([i, name]) => {
       const b = Object.assign(document.createElement("button"), { textContent: name, role: "menuitemradio" });
       b.setAttribute("aria-checked", hls.autoLevelEnabled ? i === -1 : i === hls.loadLevel);

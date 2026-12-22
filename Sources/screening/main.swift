@@ -11,6 +11,7 @@ Usage: screening <film> [options]
   --open                Anyone who finds the page can watch, and the title is in the address
   --password <text>     Ask for this password
                         Without either, the film opens only with the full link
+  --4k                  Also offer 4K, when the film has it
   --out <folder>        Only convert and encrypt into this folder, upload nothing
 
 Storage, from the environment:
@@ -22,7 +23,7 @@ struct Stop: Error { var text: String }
 func run() async throws {
     var args = CommandLine.arguments.dropFirst()
     var film: URL?, out: URL?
-    var title: String?, by = "", note = "", captions: [Captions] = [], access = Access.link
+    var title: String?, by = "", note = "", captions: [Captions] = [], access = Access.link, ladder = Ladder.standard
     while let a = args.popFirst() {
         func value() throws -> String {
             guard let v = args.popFirst() else { throw Stop(text: "\(a) needs a value") }
@@ -36,6 +37,7 @@ func run() async throws {
         case "--captions": captions.append(try Captions(file: URL(filePath: try value())))
         case "--open": access = .open
         case "--password": access = .password(try value())
+        case "--4k": ladder = .ultra
         case "--out": out = URL(filePath: try value())
         case _ where a.hasPrefix("-"): throw Stop(text: "unknown option \(a)\n\n\(help)")
         default: film = URL(filePath: a)
@@ -49,7 +51,7 @@ func run() async throws {
 
     let shown = Progress()
     let began = ContinuousClock.now
-    let ready = try await Studio().prepare(
+    let ready = try await Studio(encoder: Encoder(ladder: ladder)).prepare(
         film, title: title ?? film.deletingPathExtension().lastPathComponent, by: by, note: note, captions: captions, named: access == .open, into: folder
     ) { shown.show("Converting", $0) }
     let took = (ContinuousClock.now - began) / .seconds(1)

@@ -136,10 +136,25 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         #expect(Studio.appeal(scene) > Studio.appeal(titles) && Studio.appeal(titles) > Studio.appeal(black))
     }
 
-    @Test func aFilmIsNeverEnlarged() {
-        #expect(Ladder.standard.fitting(shortSide: 2160).map(\.shortSide) == [360, 720, 1080])
-        #expect(Ladder.standard.fitting(shortSide: 800).map(\.shortSide) == [360, 720])
-        #expect(Ladder.standard.fitting(shortSide: 240).map(\.shortSide) == [240])
+    @Test func aFilmKeepsItsOwnSizeAndIsNeverEnlarged() {
+        let sizes = { (ladder: Ladder, w: Int, h: Int) in ladder.fitting(Ladder.size(width: w, height: h)).map(\.size) }
+        #expect(sizes(.standard, 3840, 2160) == [360, 720, 1080])
+        #expect(sizes(.ultra, 3840, 2160) == [360, 720, 1080, 2160])
+        // Wide screen, 4:3 and phone films fill the same frame as 1920 × 1080.
+        #expect(sizes(.standard, 1920, 800) == [360, 720, 1080])
+        #expect(sizes(.standard, 1440, 1080) == [360, 720, 1080])
+        #expect(sizes(.standard, 1080, 1920) == [360, 720, 1080])
+        // In-between sizes stay as they are, without a near copy below.
+        #expect(sizes(.standard, 1280, 800) == [360, 800])
+        #expect(sizes(.ultra, 2560, 1440) == [360, 720, 1080, 1440])
+        #expect(sizes(.standard, 320, 240) == [240])
+    }
+
+    @Test func aSmallerPictureGetsFewerBits() {
+        let film = { (w: Int, h: Int) in Ladder.standard.bytes(for: FilmInfo(duration: 60, width: w, height: h, frameRate: 24, hasAudio: true)) }
+        #expect(film(1920, 1080) == 11_800_000 * 60 / 8)
+        #expect(film(1920, 800) < film(1920, 1080))
+        #expect(film(640, 360) == 800_000 * 60 / 8)
     }
 }
 

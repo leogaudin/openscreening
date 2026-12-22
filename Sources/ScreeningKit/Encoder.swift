@@ -22,25 +22,47 @@ public struct Rendition: Codable, Sendable, Equatable {
     public var pieces: [Piece]
 }
 
-public struct Ladder: Sendable {
-    public struct Step: Sendable {
-        public var shortSide: Int
+/// The qualities to make. A size is the height of the 16:9 frame that the film fills: 1920 × 800 is a 1080 film.
+public struct Ladder: Sendable, Equatable {
+    public struct Step: Sendable, Equatable {
+        public var size: Int
+        /// For a full 16:9 picture.
         public var bitrate: Int
     }
 
     public var steps: [Step]
 
     public static let standard = Ladder(steps: [
-        Step(shortSide: 360, bitrate: 800_000),
-        Step(shortSide: 720, bitrate: 3_500_000),
-        Step(shortSide: 1080, bitrate: 7_500_000),
+        Step(size: 360, bitrate: 800_000),
+        Step(size: 720, bitrate: 3_500_000),
+        Step(size: 1080, bitrate: 7_500_000),
     ])
+    public static let ultra = Ladder(steps: standard.steps + [Step(size: 2160, bitrate: 22_000_000)])
 
-    /// Steps that don't enlarge the film. A film smaller than every step keeps its own size.
-    func fitting(shortSide: Int) -> [Step] {
-        let fit = steps.filter { $0.shortSide <= shortSide }
-        guard let last = steps.first else { return [] }
-        return fit.isEmpty ? [Step(shortSide: shortSide, bitrate: last.bitrate)] : fit
+    public static func size(width: Int, height: Int) -> Int {
+        max(min(width, height), Int((Double(max(width, height)) * 9 / 16).rounded()))
+    }
+
+    /// The film is never enlarged, and its own size is the best quality unless the ladder ends below it.
+    func fitting(_ film: Int) -> [Step] {
+        guard let top = steps.last, film < top.size else { return steps }
+        // A step just below the film's own size would only cost storage.
+        let below = steps.filter { Double($0.size) <= Double(film) * 0.85 }
+        let next = steps.first { $0.size >= film } ?? top
+        let bitrate = Double(next.bitrate) * pow(Double(film) / Double(next.size), 1.5)
+        return below + [Step(size: film, bitrate: Int(bitrate))]
+    }
+
+    /// How much of its 16:9 frame the film covers.
+    static func share(width: Int, height: Int) -> Double {
+        let size = Double(size(width: width, height: height))
+        return Double(width * height) / (size * size * 16 / 9)
+    }
+
+    /// About how much storage a film takes.
+    public func bytes(for film: FilmInfo) -> Int {
+        let bitrate = fitting(Self.size(width: film.width, height: film.height)).reduce(0) { $0 + $1.bitrate }
+        return Int(Double(bitrate) * Self.share(width: film.width, height: film.height) * film.duration / 8)
     }
 }
 
@@ -123,13 +145,14 @@ public struct Encoder: Sendable {
             audio = mix
         }
 
-        let shortSide = min(info.width, info.height)
-        let outputs = try ladder.fitting(shortSide: shortSide).enumerated().map { index, step in
-            let scale = Double(step.shortSide) / Double(shortSide)
+        let film = Ladder.size(width: info.width, height: info.height)
+        let share = Ladder.share(width: info.width, height: info.height)
+        let outputs = try ladder.fitting(film).enumerated().map { index, step in
+            let scale = Double(step.size) / Double(film)
             let even = { (v: Int) in max(2, Int((Double(v) * scale / 2).rounded()) * 2) }
             return try Output(
-                index: index, file: folder.appending(path: "\(step.shortSide).bin"),
-                width: even(info.width), height: even(info.height), bitrate: step.bitrate,
+                index: index, file: folder.appending(path: "\(step.size).bin"),
+                width: even(info.width), height: even(info.height), bitrate: Int(Double(step.bitrate) * share),
                 frameRate: info.frameRate, pieceLength: pieceLength, audio: audio != nil, seal: seal)
         }
 
