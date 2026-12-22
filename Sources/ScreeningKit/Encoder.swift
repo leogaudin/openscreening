@@ -66,12 +66,14 @@ public struct Ladder: Sendable, Equatable {
     }
 }
 
-public enum EncodeError: LocalizedError {
+public enum EncodeError: LocalizedError, Equatable {
+    case notAFilm
     case noVideo
     case failed(String)
 
     public var errorDescription: String? {
         switch self {
+        case .notAFilm: "This file could not be opened as a film."
         case .noVideo: "This file has no video."
         case .failed(let why): "The film could not be converted. \(why)"
         }
@@ -98,7 +100,8 @@ public struct Encoder: Sendable {
 
     public static func inspect(_ url: URL) async throws -> FilmInfo {
         let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw EncodeError.noVideo }
+        guard let tracks = try? await asset.loadTracks(withMediaType: .video) else { throw EncodeError.notAFilm }
+        guard let track = tracks.first else { throw EncodeError.noVideo }
         let (size, turn, rate) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
         let shown = CGRect(origin: .zero, size: size).applying(turn)
         return FilmInfo(

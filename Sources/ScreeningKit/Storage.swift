@@ -95,17 +95,20 @@ public struct Storage: Sendable {
         _ = try await send("DELETE", key)
     }
 
-    public func list(_ prefix: String) async throws -> [String] {
-        var keys: [String] = [], next: String?
+    /// The files whose name starts with `prefix`, and their sizes.
+    public func list(_ prefix: String) async throws -> [String: Int] {
+        var found: [String: Int] = [:], next: String?
         repeat {
             var query = ["list-type": "2", "prefix": prefix]
             query["continuation-token"] = next
             let (data, _) = try await send("GET", "", query: query)
-            let text = String(decoding: data, as: UTF8.self)
-            keys += text.matches(of: /<Key>(.*?)<\/Key>/).map { Self.plain(String($0.1)) }
+            for item in String(decoding: data, as: UTF8.self).matches(of: /(?s)<Contents>(.*?)<\/Contents>/) {
+                let entry = Data(item.1.utf8)
+                if let key = Self.tag("Key", in: entry) { found[Self.plain(key)] = Self.tag("Size", in: entry).flatMap(Int.init) ?? 0 }
+            }
             next = Self.tag("NextContinuationToken", in: data).map(Self.plain)
         } while next != nil
-        return keys
+        return found
     }
 
     public func link(_ key: String) -> URL { publicBase.appending(path: key) }

@@ -1,0 +1,27 @@
+# The tests and a build of the app, on macOS: the same as `make ci`.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mac:
+    name: Test and build
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: XcodeGen
+        run: brew install xcodegen
+      - name: Check, test and build
+        run: make ci

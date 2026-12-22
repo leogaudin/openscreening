@@ -102,7 +102,7 @@ public final class Library: @unchecked Sendable {
     /// Takes the film offline, page first, then forgets it.
     public func remove(_ film: Film, from storage: Storage) async throws {
         try await storage.delete(film.slug)
-        for key in try await storage.list(film.slug + ".files/") { try await storage.delete(key) }
+        for key in try await storage.list(film.slug + ".files/").keys { try await storage.delete(key) }
         try change { $0.removeAll { $0.id == film.id } }
         try? FileManager.default.removeItem(at: details(film))
         secrets.remove(film.id.uuidString)
@@ -146,8 +146,9 @@ extension Storage {
 
     /// Uploads a small file, reads part of it back the way a viewer would, and deletes it.
     public func check() async throws {
-        let local = ["localhost", "127.0.0.1"].contains(publicBase.host() ?? "")
-        guard publicBase.scheme == "https" || local else { throw Trouble.notSecure }
+        let host = publicBase.host() ?? ""
+        let isThisMac = host == "localhost" || host.hasSuffix(".localhost") || host == "127.0.0.1"
+        guard publicBase.scheme == "https" || isThisMac else { throw Trouble.notSecure }
         let key = "openscreening-check-\(UUID().uuidString.prefix(8))"
         try await put(Data("0123456789".utf8), key: key, type: "text/plain", cache: "no-store")
         let seen: Result<Void, Error>

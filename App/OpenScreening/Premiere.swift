@@ -91,7 +91,7 @@ struct Premiere: View {
             Text("The film is not online").font(.system(size: 26, weight: .bold)).tracking(-0.5)
             Text(why).foregroundStyle(Palette.bad).multilineTextAlignment(.center)
             HStack(spacing: 10) {
-                Button("Try again") { cinema.job = nil; cinema.start() }.buttonStyle(Primary())
+                Button("Try again") { cinema.retry() }.buttonStyle(Primary())
                 Button("Change something") { cinema.job = nil }.buttonStyle(Secondary())
             }
         }

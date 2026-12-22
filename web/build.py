@@ -9,6 +9,9 @@ hls = re.sub(r"\n?//# sourceMappingURL=.*", "", (web / "vendor/hls.light.min.js"
 for mark, text in {"/*CSS*/": (web / "player.css").read_text(), "/*HLS*/": hls, "/*JS*/": (web / "player.js").read_text()}.items():
     assert page.count(mark) == 1 and "</script" not in text.lower(), mark
     page = page.replace(mark, text)
+credit = "<!-- OpenScreening player: MIT. hls.js 1.7.5: Apache-2.0, https://github.com/video-dev/hls.js -->"
+page = page.replace("<html lang=\"en\">", "<html lang=\"en\">\n" + credit, 1)
+assert credit in page
 out = web.parent / "Sources/ScreeningKit/Resources/player.html"
 out.write_text(page)
 print(f"{out.relative_to(web.parent)}: {len(page) // 1024} KB")

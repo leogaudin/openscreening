@@ -41,7 +41,7 @@ struct Composer: View {
                 .scrollIndicators(.never).scrollClipDisabled()
 
                 VStack(alignment: .leading, spacing: 20) {
-                    audience(current, draft)
+                    Audience(kind: draft.kind, password: draft.password)
                     captions(current)
                     Spacer(minLength: 0)
                     if cinema.storage == nil {
@@ -49,7 +49,7 @@ struct Composer: View {
                     } else {
                         Button("Start the screening") { cinema.start() }
                             .buttonStyle(Primary(large: true)).keyboardShortcut(.defaultAction)
-                            .disabled(current.title.isEmpty || (current.kind == .password && current.password.count < 8))
+                            .disabled(current.title.isEmpty || !Audience.isComplete(current.kind, current.password))
                     }
                 }
                 .frame(width: 340)
@@ -99,39 +99,6 @@ struct Composer: View {
                         .buttonStyle(Secondary()).accessibilityLabel("Remove \(c.label) captions")
                 }
                 Button(current.captions.isEmpty ? "Add an SRT or VTT file" : "Add") { isAddingCaptions = true }.buttonStyle(Secondary())
-            }
-        }
-    }
-
-    private func audience(_ current: Draft, _ draft: Binding<Draft>) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Who can watch").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
-            ForEach(Film.Kind.allCases, id: \.self) { kind in
-                let isOn = current.kind == kind
-                Button { cinema.draft?.kind = kind } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: kind.icon).font(.system(size: 15, weight: .medium)).frame(width: 22)
-                            .foregroundStyle(isOn ? Palette.bulbText : Palette.quiet)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(kind.name).font(.system(size: 14, weight: .semibold))
-                            Text(kind.explanation).font(.system(size: 12)).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(12)
-                    .background(isOn ? Palette.bulb.opacity(0.13) : Palette.panel, in: .rect(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(isOn ? Palette.bulb : Palette.hairline, lineWidth: isOn ? 1.5 : 1))
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
-            }
-            if current.kind == .password {
-                HStack(alignment: .bottom, spacing: 8) {
-                    Field(name: "Password, 8 letters or more", text: draft.password)
-                    Button { cinema.draft?.password = Draft.words() } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(Secondary()).accessibilityLabel("New password")
-                }
-                .padding(.top, 4)
             }
         }
     }

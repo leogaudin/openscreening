@@ -1,0 +1,7 @@
+# Third-Party Notices
+
+OpenScreening relies on a third-party component that carries its own licence and remains the property of its owners.
+
+| Component | Role | Licence | Distribution |
+| --- | --- | --- | --- |
+| [hls.js](https://github.com/video-dev/hls.js) 1.7.5 | Streams the film in the browser | Apache-2.0, see `web/vendor/hls.LICENSE` | Inside every page |

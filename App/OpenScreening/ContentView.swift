@@ -148,6 +148,7 @@ struct FilmCard: View {
     @State private var isHovered = false
     @State private var isCopied = false
     @State private var isRemoving = false
+    @State private var isChanging = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -195,9 +196,11 @@ struct FilmCard: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(cinema.embedCode(film), forType: .string)
             }
+            Button("Who Can Watch…") { isChanging = true }
             Divider()
             Button("Take Offline…", role: .destructive) { isRemoving = true }
         }
+        .sheet(isPresented: $isChanging) { AudienceSheet(cinema: cinema, film: film) }
         .confirmationDialog("Take “\(film.title)” offline?", isPresented: $isRemoving) {
             Button("Take Offline", role: .destructive) { Task { await cinema.remove(film) } }
         } message: {

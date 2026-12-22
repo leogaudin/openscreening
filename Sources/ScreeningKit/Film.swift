@@ -98,10 +98,17 @@ public struct Studio: Sendable {
         return (Data(html.utf8), fragment)
     }
 
+    /// Files that arrived in an earlier try are not sent again.
     public static func upload(_ film: Prepared, access: Access, to storage: Storage,
                               progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> URL {
         let counter = Counter(total: film.bytes, report: progress)
+        let there = try await storage.list("\(film.slug).files/")
         for r in film.details.renditions {
+            let size = r.pieces.reduce(0) { $0 + $1.length }
+            if there["\(film.slug).files/\(r.file)"] == size {
+                counter.add(size)
+                continue
+            }
             try await storage.put(file: film.folder.appending(path: r.file), key: "\(film.slug).files/\(r.file)", type: "application/octet-stream") {
                 counter.add($0)
             }

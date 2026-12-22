@@ -125,6 +125,8 @@ final class Cinema {
     var isSettingUp = false
     var message: String?
     private var work: Task<Void, Never>?
+    /// Converted but not fully uploaded yet.
+    private var converted: Prepared?
     private var posters: [UUID: NSImage] = [:]
 
     init(folder: URL, secrets: any Secrets) throws {
@@ -173,32 +175,91 @@ final class Cinema {
     func start() {
         guard let draft, let storage, !isWorking else { return }
         UserDefaults.standard.set(draft.by, forKey: "by")
+        forgetConverted()
         job = .converting(0)
-        let folder = URL.temporaryDirectory.appending(path: "screening-\(UUID().uuidString)")
+        let folder = Self.workFolder()
         work = Task {
-            defer { try? FileManager.default.removeItem(at: folder) }
+            let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Converting and uploading a film")
+            defer { ProcessInfo.processInfo.endActivity(awake) }
             do {
+                try Self.checkRoom(for: draft)
                 let ready = try await Studio(encoder: Encoder(ladder: draft.ladder)).prepare(
                     draft.source, title: draft.title, by: draft.by, note: draft.note, captions: draft.captions, posterAt: draft.posterAt, named: draft.kind == .open, into: folder
                 ) { share in Task { @MainActor in if case .converting = self.job { self.job = .converting(share) } } }
-                job = .uploading(0)
-                _ = try await Studio.upload(ready, access: draft.access, to: storage) { share in
-                    Task { @MainActor in if case .uploading = self.job { self.job = .uploading(share) } }
-                }
-                let film = try library.add(ready, access: draft.access, page: storage.link(ready.slug))
-                films = library.films
-                job = .done(film)
-            } catch is CancellationError {
-                job = nil
+                converted = ready
+                try await upload(ready, access: draft.access, to: storage)
             } catch {
-                job = Task.isCancelled ? nil : .failed(error.localizedDescription)
+                stopped(by: error)
             }
+            if converted == nil { try? FileManager.default.removeItem(at: folder) }
+        }
+    }
+
+    /// After a failure. A film that was already converted only has to be uploaded.
+    func retry() {
+        guard let converted, let draft, let storage else {
+            job = nil
+            return start()
+        }
+        job = .uploading(0)
+        work = Task {
+            let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Uploading a film")
+            defer { ProcessInfo.processInfo.endActivity(awake) }
+            do { try await upload(converted, access: draft.access, to: storage) } catch { stopped(by: error) }
+        }
+    }
+
+    private func upload(_ ready: Prepared, access: Access, to storage: Storage) async throws {
+        job = .uploading(0)
+        _ = try await Studio.upload(ready, access: access, to: storage) { share in
+            Task { @MainActor in if case .uploading = self.job { self.job = .uploading(share) } }
+        }
+        let film = try library.add(ready, access: access, page: storage.link(ready.slug))
+        films = library.films
+        forgetConverted()
+        job = .done(film)
+    }
+
+    private func stopped(by error: Error) {
+        let isCancelled = error is CancellationError || Task.isCancelled
+        if isCancelled { forgetConverted() }
+        job = isCancelled ? nil : .failed(error.localizedDescription)
+    }
+
+    private func forgetConverted() {
+        if let converted { try? FileManager.default.removeItem(at: converted.folder) }
+        converted = nil
+    }
+
+    // MARK: Room on this Mac
+
+    struct NoRoom: LocalizedError {
+        var needed: Int
+        var errorDescription: String? { "Converting this film needs \(needed.formatted(.byteCount(style: .file))) of free space on this Mac." }
+    }
+
+    private static let workPrefix = "screening-"
+    private static func workFolder() -> URL { URL.temporaryDirectory.appending(path: workPrefix + UUID().uuidString) }
+
+    static func checkRoom(for draft: Draft) throws {
+        // A little more than the estimate, and enough left for the Mac itself.
+        let needed = draft.ladder.bytes(for: draft.info) * 5 / 4 + 2_000_000_000
+        let free = try URL.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? .max
+        if free < needed { throw NoRoom(needed: needed) }
+    }
+
+    /// Converted films left behind when the app was closed halfway.
+    static func clearLeftovers() {
+        let folder = URL.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(workPrefix) {
+            try? FileManager.default.removeItem(at: folder.appending(path: name))
         }
     }
 
     func cancel() { work?.cancel() }
 
     func close() {
+        forgetConverted()
         draft = nil
         job = nil
     }
@@ -219,6 +280,12 @@ final class Cinema {
 
     func embedCode(_ film: Film) -> String {
         "<iframe src=\"\(library.link(film).absoluteString)\" style=\"width:100%;aspect-ratio:16/9;border:0\" allow=\"fullscreen; picture-in-picture\" allowfullscreen></iframe>"
+    }
+
+    func change(_ film: Film, access: Access) async throws {
+        guard let storage else { return isSettingUp = true }
+        _ = try await library.change(film, access: access, on: storage)
+        films = library.films
     }
 
     func remove(_ film: Film) async {

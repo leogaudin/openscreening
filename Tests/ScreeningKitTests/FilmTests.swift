@@ -4,7 +4,7 @@ import Testing
 @testable import ScreeningKit
 
 /// Makes a small film with moving stripes, and a tone when `sound` is on.
-private func clip(seconds: Double, width: Int = 640, height: Int = 360, sound: Bool = true) async throws -> URL {
+func clip(seconds: Double, width: Int = 640, height: Int = 360, sound: Bool = true) async throws -> URL {
     let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
     let writer = try AVAssetWriter(url: url, fileType: .mov)
     let video = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
@@ -43,12 +43,10 @@ private func stripes(_ pool: CVPixelBufferPool, shift: Int) -> CVPixelBuffer {
     let buffer = made!
     CVPixelBufferLockBaseAddress(buffer, [])
     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
-    let row = CVPixelBufferGetBytesPerRow(buffer), base = CVPixelBufferGetBaseAddress(buffer)!.assumingMemoryBound(to: UInt8.self)
-    for y in 0..<CVPixelBufferGetHeight(buffer) {
-        for x in 0..<CVPixelBufferGetWidth(buffer) {
-            for c in 0..<4 { base[y * row + x * 4 + c] = ((x + shift) / 32 + y / 32) % 2 == 0 ? 230 : 25 }
-        }
-    }
+    let row = CVPixelBufferGetBytesPerRow(buffer), base = CVPixelBufferGetBaseAddress(buffer)!, width = CVPixelBufferGetWidth(buffer)
+    // Two rows of blocks, copied all the way down: tests run without optimisation.
+    let rows = [0, 1].map { odd in (0..<width).map { x in ((x + shift) / 32 + odd) % 2 == 0 ? UInt32(0xE6E6_E6E6) : 0x1919_1919 } }
+    for y in 0..<CVPixelBufferGetHeight(buffer) { memcpy(base + y * row, rows[y / 32 % 2], width * 4) }
     return buffer
 }
 
@@ -148,6 +146,13 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         #expect(sizes(.standard, 1280, 800) == [360, 800])
         #expect(sizes(.ultra, 2560, 1440) == [360, 720, 1080, 1440])
         #expect(sizes(.standard, 320, 240) == [240])
+    }
+
+    @Test func aBrokenFileIsReportedPlainly() async throws {
+        let file = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        try Data("not a film".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        await #expect(throws: EncodeError.notAFilm) { try await Encoder.inspect(file) }
     }
 
     @Test func aSmallerPictureGetsFewerBits() {

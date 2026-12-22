@@ -46,6 +46,7 @@ extension Cinema {
         #if DEBUG
         if let debug = try Debug.cinema() { return debug }
         #endif
+        clearLeftovers()
         return try Cinema(folder: .applicationSupportDirectory.appending(path: "Library"), secrets: Keychain(service: "org.leogaudin.openscreening"))
     }
 }
