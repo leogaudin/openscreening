@@ -400,6 +400,14 @@ final class Cinema {
         try use(new, account)
     }
 
+    /// Deletes this Mac's account. The next film that is shown from here gets a new one.
+    func deleteAccount() async throws {
+        guard let relay, shown.isEmpty else { return }
+        try await relay.deleteAccount()
+        secrets.remove(Self.account(at: relay.address))
+        try use(Self.relay(at: relay.address, key: ownRelay == nil ? nil : ownRelayKey, in: secrets), nil)
+    }
+
     private func use(_ new: Relay?, _ account: RelayAccount?) throws {
         if let new, let account { try library.move { new.page($0, of: account) } }
         stopShowing()

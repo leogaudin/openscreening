@@ -331,6 +331,34 @@ test("a plan from Apple moves to another account, once", async () => {
   assert.equal((await next.account()).seller, null);
 });
 
+test("a deleted account leaves nothing to use, and no way to count a receipt again", async () => {
+  const p = await shared.person(), day = 864e5, sale = (transactionId) => apple.sign({ bundleId: "app", productId: "ten", transactionId, originalTransactionId: "300", environment: "Production", appAccountToken: p.apple.token, expiresDate: Date.now() + 30 * day });
+  const buy = (transaction) => shared.json("POST", "/v1/shops/apple", {}, { transaction }), remove = async (who) => (await call(shared.base, "DELETE", "/v1/account", { headers: who.signed })).statusCode;
+  assert.equal((await buy(sale("300"))).left, 15 * GB);
+  let isClosed = false;
+  const { line } = await p.mac(library);
+  line.onclose = () => (isClosed = true);
+  assert.equal((await shared.get(`/${p.name}/${FILM}`)).statusCode, 200);
+  assert.equal(await remove(p), 204);
+  await until(() => isClosed);
+  assert.equal((await shared.get(`/${p.name}/${FILM}`)).statusCode, 404);
+  assert.equal((await shared.manage("GET", p.name)).status, 404);
+  assert.equal((await buy(sale("300"))).status, 404);
+  // Signing in with the same key again: no new gift, and the old receipt is still used up.
+  assert.equal((await p.account()).left, 0);
+  assert.equal((await buy(sale("300"))).left, 0);
+  assert.equal((await buy(sale("301"))).left, 10 * GB);
+  // A plan that has moved goes on when the account that bought it is deleted.
+  const next = await shared.person();
+  await shared.json("POST", "/v1/account/purchase", next.signed, { transaction: sale("301") });
+  assert.equal(await remove(p), 204);
+  assert.equal((await buy(sale("302"))).name, next.name);
+  assert.equal((await next.account()).left, 25 * GB);
+  // Deleting what isn't there, and without a key.
+  assert.equal(await remove({ signed: { authorization: "Bearer " + randomBytes(32).toString("base64url") } }), 204);
+  assert.equal(await remove({ signed: {} }), 401);
+});
+
 test("a certificate without Apple's marks is refused even under the right root", async () => {
   const plain = fakeApple({ marks: false }), r = await start({ APPLE_ROOT: plain.root.toString() }), p = await r.person();
   const transaction = plain.sign({ bundleId: "app", productId: "ten", transactionId: "1", environment: "Production", appAccountToken: p.apple.token });

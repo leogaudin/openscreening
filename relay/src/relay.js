@@ -54,6 +54,10 @@ async function serveMac(request, env, path) {
     await move(bought, name, env);
     return Response.json(describe(name, await account.state(), env, request.url));
   }
+  if (path === "/v1/account" && request.method === "DELETE") {
+    await account.delete();
+    return new Response(null, { status: 204 });
+  }
   if (request.method !== "GET") throw new Trouble(404, "path");
   if (path === "/v1/account") return Response.json(describe(name, await account.signIn(address), env, request.url));
   if (path === "/v1/line" && request.headers.get("upgrade") === "websocket") {
@@ -66,7 +70,7 @@ async function serveMac(request, env, path) {
 /** What the app hears about its account, and where it can get more credit. */
 function describe(name, state, env, here) {
   const plan = stripe.offer(env), shop = plan ? new URL("/shop/" + name, here).href : env.SHOP?.replace("{account}", name);
-  return { name, ...state, shop, plan, apple: apple.offer(name, env) };
+  return { name, ...state, shop, plan, apple: apple.offer(name, env), terms: env.TERMS, privacy: env.PRIVACY };
 }
 
 async function text(request) {

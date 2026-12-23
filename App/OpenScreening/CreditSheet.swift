@@ -20,6 +20,8 @@ struct CreditSheet: View {
         var gb: Double, price: String, buy: () -> Void
     }
 
+    private var account: RelayAccount? { cinema.account }
+
     private var offer: Offer? {
         guard let account = cinema.account else { return nil }
         if cinema.isFromAppStore {
@@ -44,6 +46,14 @@ struct CreditSheet: View {
             Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing. It can't open private films. What it sends to viewers uses up your credit.\(allowance)")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             if let account = cinema.account { shop(account) }
+            if offer != nil, account?.terms != nil || account?.privacy != nil {
+                HStack(spacing: 6) {
+                    Text("The plan renews every month until you cancel.").foregroundStyle(Palette.quiet)
+                    if let terms = account?.terms { Link("Terms", destination: terms).buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Palette.bulbText) }
+                    if let privacy = account?.privacy { Link("Privacy", destination: privacy).buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Palette.bulbText) }
+                }
+                .font(.system(size: 12)).padding(.top, -8)
+            }
             if cinema.payment != nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)

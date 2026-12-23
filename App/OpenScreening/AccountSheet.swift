@@ -8,6 +8,7 @@ struct AccountSheet: View {
     @State private var hasCopied = false
     @State private var isChecking = false
     @State private var problem: String?
+    @State private var isDeleting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -16,7 +17,7 @@ struct AccountSheet: View {
                 Text("Credit belongs to an account, and this key opens it. Every Mac that has the key uses the same credit.").foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 16) {
-                Text("Keep a copy in your password manager. If this Mac is lost, the key is the only way back to your credit.").font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
+                Text("Keep a copy in your password manager. If this Mac is lost, the key brings your credit back.").font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button(hasCopied ? "Copied" : "Copy key") {
                     guard let mine = cinema.accountKey else { return }
@@ -35,22 +36,33 @@ struct AccountSheet: View {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if key.isEmpty {
+                    Button("Delete account…") { isDeleting = true }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(cinema.shown.isEmpty ? Palette.bad : Palette.quiet).disabled(!cinema.shown.isEmpty || isChecking)
+                        .help(cinema.shown.isEmpty ? "" : "Remove the films that are shown from this Mac first.")
+                }
                 Spacer()
                 Button(key.isEmpty ? "Done" : "Cancel") { cinema.sheet = nil }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)
                 if !key.isEmpty {
-                    Button(isChecking ? "Checking…" : "Use this account", action: change).buttonStyle(Primary()).keyboardShortcut(.defaultAction).disabled(isChecking)
+                    Button(isChecking ? "Checking…" : "Use this account", action: { change { try await cinema.useAccount(key: key) } }).buttonStyle(Primary()).keyboardShortcut(.defaultAction).disabled(isChecking)
                 }
             }
         }
         .padding(28).frame(width: 520).background(Palette.wall).foregroundStyle(Palette.ink)
         .animation(.smooth, value: key.isEmpty)
+        .alert("Delete this account?", isPresented: $isDeleting) {
+            Button("Delete", role: .destructive) { change { try await cinema.deleteAccount() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its credit is lost, also for other Macs with this key.\(cinema.account?.seller == nil ? "" : " Your plan is not cancelled by this. Choose “Manage” next to the plan first.")")
+        }
     }
 
-    private func change() {
+    private func change(_ work: @escaping () async throws -> Void) {
         isChecking = true
         problem = nil
         Task {
-            do { try await cinema.useAccount(key: key) } catch { problem = error.localizedDescription }
+            do { try await work() } catch { problem = error.localizedDescription }
             isChecking = false
         }
     }

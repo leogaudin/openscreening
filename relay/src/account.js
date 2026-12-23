@@ -1,7 +1,7 @@
 // One account: the lines of its Macs, the questions that wait for an answer, and its credit. There is one of these objects per
 // account in the whole world. It starts close to the Mac, and sleeps while nobody watches.
 import { DurableObject } from "cloudflare:workers";
-import { Credit, GB, Pot } from "./credit.js";
+import { Credit, GB, Pot, planOf } from "./credit.js";
 import { Trouble } from "./trouble.js";
 
 /** The most one viewer's address can use up of an account's credit in a day. Counted in memory, never written down. */
@@ -51,8 +51,15 @@ export class Account extends DurableObject {
     })().finally(() => (this.renewing = null)));
   }
 
-  add(ref, bytes, until) { if (this.isKnown) this.credit.add(ref, bytes, until); return this.state(); }
-  void(ref, isVoid) { if (this.isKnown) this.credit.void(ref, isVoid); return this.state(); }
+  add(ref, bytes, until) { return this.#change(ref, () => this.credit.add(ref, bytes, until)); }
+  void(ref, isVoid) { return this.#change(ref, () => this.credit.void(ref, isVoid)); }
+
+  /** A plan that has moved away goes on, even if this account was deleted since. */
+  #change(ref, work) {
+    if (!this.isKnown && !this.#newOwner(planOf(ref))) return null;
+    work();
+    return this.state() ?? {};
+  }
 
   /** A plan can move to another account. The one that bought it always knows where it is, because shops only know that one. */
   #newOwner(plan) { return this.kept.get("moved " + plan) ?? null; }
@@ -62,7 +69,7 @@ export class Account extends DurableObject {
     const from = this.#newOwner(plan);
     if (!(to ??= from)) return { from, to, entries: [] };
     this.kept.put("moved " + plan, to);
-    return { from, to, entries: this.isKnown ? this.credit.take(plan) : [] };
+    return { from, to, entries: this.credit.take(plan) };
   }
 
   receive(plan, entries) {
@@ -71,6 +78,23 @@ export class Account extends DurableObject {
   }
 
   block(why) { if (this.isKnown) this.kept.put("blocked", why); return this.state(); }
+
+  /** Forgets the account. Its receipts stay, without credit, until their month is over: the same one must never count again. */
+  delete() {
+    if (!this.isKnown) return;
+    for (const line of this.ctx.getWebSockets()) line.close(1000, "deleted");
+    this.credit.empty();
+    this.kept.delete("known");
+    return this.alarm();
+  }
+
+  /** Once nothing has to be remembered any more, nothing is left of a deleted account. */
+  async alarm() {
+    if (this.isKnown || this.kept.get("blocked") || [...this.kept.list({ prefix: "moved " })].length) return;
+    const { end } = this.credit;
+    if (end === undefined) await this.ctx.storage.deleteAll();
+    else if (end) await this.ctx.storage.setAlarm(end);
+  }
 
   async fetch(request) {
     const { pathname, searchParams } = new URL(request.url), [, what, ...rest] = pathname.split("/");

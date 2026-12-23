@@ -44,6 +44,11 @@ export class Credit {
 
   #forget() { this.sql.exec("DELETE FROM credit WHERE until <= ?", this.now()); }
 
+  empty() { this.sql.exec("UPDATE credit SET left = 0"); }
+
+  /** When the last entry ends. Null if one stays for good, undefined if there is none. */
+  get end() { this.#forget(); return [...this.sql.exec("SELECT until FROM credit ORDER BY until IS NOT NULL, until DESC LIMIT 1")][0]?.until; }
+
   /** What can be used now. What ends first is used first. */
   #entries() {
     this.#forget();

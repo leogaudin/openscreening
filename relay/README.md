@@ -54,6 +54,7 @@ Set them with `npx wrangler@4 secret put <name>`, or in the environment of the c
 | `FREE_GB_A_DAY` | The most that is given away in a day, to all accounts together | 200 |
 | `ADMIN_KEY` | Opens the commands below | They are off |
 | `SHOP` | A web page of your own where people get more credit. `{account}` becomes the name of their account | The app shows no shop, unless you sell with Stripe or in the App Store |
+| `TERMS`, `PRIVACY` | Your pages with the terms of sale and what you do with data. The app links to them next to the plan. Apple requires both | No links |
 
 ## Credit
 

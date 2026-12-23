@@ -40,6 +40,8 @@ const relay :Workerd.Worker = (
     (name = "FREE_GB_A_DAY", fromEnvironment = "FREE_GB_A_DAY"),
     (name = "PATIENCE", fromEnvironment = "PATIENCE"),
     (name = "SHOP", fromEnvironment = "SHOP"),
+    (name = "TERMS", fromEnvironment = "TERMS"),
+    (name = "PRIVACY", fromEnvironment = "PRIVACY"),
     (name = "APPLE_PRODUCTS", fromEnvironment = "APPLE_PRODUCTS"),
     (name = "APPLE_BUNDLE", fromEnvironment = "APPLE_BUNDLE"),
     (name = "APPLE_SANDBOX", fromEnvironment = "APPLE_SANDBOX"),

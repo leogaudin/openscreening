@@ -131,9 +131,21 @@ extension Cinema {
 
     func takeOver(_ bought: BoughtElsewhere) async throws { account = try await relay?.takeOver(bought.transaction) }
 
+    struct NothingBought: LocalizedError {
+        var errorDescription: String? { "This Apple Account has no plan to restore." }
+    }
+
     func restorePurchases() async throws {
+        guard let relay, let apple = try await signIn(to: relay).apple else { return }
         try await AppStore.sync()
-        for await bought in Transaction.currentEntitlements { try await redeem(bought) }
+        var isFound = false
+        for product in apple.products.keys {
+            // `currentEntitlements` misses a purchase for the first seconds.
+            guard let latest = await Transaction.latest(for: product), case .verified(let bought) = latest, bought.revocationDate == nil, bought.expirationDate ?? .distantFuture > .now else { continue }
+            isFound = true
+            try await redeem(latest)
+        }
+        if !isFound { throw NothingBought() }
     }
 
     /// Purchases that were interrupted, or approved later by a parent.

@@ -28,6 +28,8 @@ public struct RelayAccount: Codable, Sendable, Equatable {
     /// Where to get more credit, if this relay has a shop. With a plan, this page sells it.
     public var shop: URL?
     public var plan: Plan?
+    /// What people agree to when they buy, and what happens to their data. Whoever runs the relay writes these pages.
+    public var terms: URL?, privacy: URL?
     /// Who sold the plan that this account has now: "stripe", "apple", or another shop of the relay.
     public var seller: String?
     /// Nil when this relay sells nothing in the App Store.
@@ -85,6 +87,12 @@ public final class Relay: Sendable {
     // MARK: Account
 
     public func account() async throws -> RelayAccount { try await ask("GET", "v1/account") }
+
+    /// Leaves nothing of the account at the relay, for all Macs that use it.
+    public func deleteAccount() async throws {
+        let (_, response) = try await session.data(for: request("DELETE", "v1/account")), status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 204 else { throw Failure(status: status, code: "") }
+    }
 
     /// Adds credit for a purchase that Apple signed. Sending it twice is safe.
     public func buy(_ transaction: String) async throws -> RelayAccount {
