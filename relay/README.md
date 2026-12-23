@@ -26,7 +26,7 @@ npx wrangler@4 secret put ACCESS_KEY    # a long password of your choice
 
 Then open **Relay** in the app and enter the address and the key.
 
-The free plan is enough for about 300 viewings of a 10-minute film a day. After that films stop until the next day, and
+The free plan is enough for up to 300 viewings of a 10-minute film a day. After that films stop until the next day, and
 nothing is charged. The paid plan starts at $5 a month. Traffic costs nothing on either.
 
 In Spain, some providers block Cloudflare addresses during football matches. Viewers there may not reach the relay then.

@@ -25,21 +25,23 @@ struct CreditSheet: View {
             }
             Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing. It can't open private films. What it sends to viewers uses up your credit.\(allowance)")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: 8) {
-                if let products, !products.isEmpty {
-                    ForEach(products) { product in
-                        HStack {
-                            Text(product.displayName).font(.system(size: 15, weight: .semibold))
-                            Spacer()
-                            Button(product.displayPrice) { buy(product) }.buttonStyle(Primary()).disabled(isBuying)
+            if cinema.account?.apple != nil {
+                VStack(spacing: 8) {
+                    if let products, !products.isEmpty {
+                        ForEach(products) { product in
+                            HStack {
+                                Text(product.displayName).font(.system(size: 15, weight: .semibold))
+                                Spacer()
+                                Button(product.displayPrice) { buy(product) }.buttonStyle(Primary()).disabled(isBuying)
+                            }
+                            .padding(.leading, 16).padding(8).background(Palette.panel, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.hairline))
                         }
-                        .padding(.leading, 16).padding(8).background(Palette.panel, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.hairline))
+                    } else if products == nil {
+                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10)
+                    } else {
+                        Text("Credit can't be bought right now.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } else if products == nil {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10)
-                } else if cinema.account?.apple != nil {
-                    Text("Credit can't be bought right now.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if let shop = cinema.account?.shop { Link(destination: shop) { Label("Get more credit", systemImage: "arrow.up.right") }.buttonStyle(Primary()) }
