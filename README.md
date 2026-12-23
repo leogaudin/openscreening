@@ -4,7 +4,7 @@
 
 # OpenScreening
 
-### Show your films on storage you own. No video host in between.
+### Send a film with a link. It plays straight from your Mac.
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL_v3-blue.svg)](LICENSE)
 
@@ -12,14 +12,16 @@
 
 </div>
 
-Drop a film on the app and get a page to share. Your Mac converts the film, encrypts it and uploads it to a storage
-bucket in your own account. The page plays it in any current browser.
+Drop a film on the app and get a link to share. Your Mac converts the film and encrypts it. The link opens a page that
+plays it in any current browser.
 
-- **Yours.** The page and the video are plain files in your bucket. There is no server to run and no monthly plan.
-- **Private.** Choose who can watch: only people with the link, only people with a password, or anyone. The film is
-  encrypted before it leaves the Mac, so your storage holds nothing it can play.
+- **Nothing to set up.** The film stays on your Mac and goes from there to your viewers, as long as the Mac is awake.
+- **Or always online.** Connect your own storage bucket, and the page and the video are plain files in your account.
+- **Private.** Only people with the link can watch, or only people with a password. The film is encrypted before it
+  leaves the Mac. On your own storage you can also open it to anyone.
 - **Sharp.** Up to 4K, with the quality following the viewer's connection. Wide screen, vertical and HDR films work.
 - **Clean.** Your film, your title, captions, and nothing else. No logo, no suggestions, no tracking.
+- **Files to download.** Offer the film in full quality, or any other file, on the same page.
 - **Notes from viewers.** Send a cut and ask for notes. Viewers write about any moment and send you the text; paste it in
   the app to get markers for DaVinci Resolve or a spreadsheet.
 - **Anywhere.** Works as a page, or embedded in your own site.
@@ -29,8 +31,11 @@ bucket in your own account. The page plays it in any current browser.
 ## What you need
 
 - An Apple silicon Mac with macOS 15 or later.
-- A bucket on Cloudflare R2, Amazon S3, Backblaze B2, or anything else that speaks the S3 protocol, such as Garage on
-  your own server. [How to set one up](docs/storage.md).
+- One way to reach your viewers:
+  - **From your Mac**, through a [relay](relay/README.md): a small server that passes the locked film on and keeps nothing.
+    Anyone can run one.
+  - **From your own storage**: Cloudflare R2, Amazon S3, Backblaze B2, or anything else that speaks the S3 protocol, such
+    as Garage on your own server. [How to set one up](docs/storage.md).
 
 A minute of 1080p film takes about 90 MB, all qualities included.
 
@@ -50,11 +55,12 @@ swift build -c release --product screening
 .build/release/screening film.mov --title "The Long Way Home" --password "four short words"
 ```
 
-`ScreeningKit`, in `Sources`, is the logic. `App` is the Mac app. `web` is the page that viewers see.
+`ScreeningKit`, in `Sources`, is the logic. `App` is the Mac app. `web` is the page that viewers see. `relay` is the
+server between a Mac and its viewers.
 
 ## How private is it?
 
-The key is made on your Mac. It travels in the part of the link after `#`, which browsers don't send to the storage,
+The key is made on your Mac. It travels in the part of the link after `#`, which browsers don't send to any server,
 or is locked with the password. [What that protects, and what it doesn't](docs/privacy-of-films.md).
 
 ## Licence

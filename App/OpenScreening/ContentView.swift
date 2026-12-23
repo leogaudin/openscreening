@@ -57,7 +57,7 @@ struct TopBar: View {
             if cinema.relay != nil {
                 Button { cinema.isBuying = true } label: {
                     HStack(spacing: 8) {
-                        if !cinema.shown.isEmpty { light(cinema.relayState.isOnline && cinema.account?.balance ?? 1 > 0) }
+                        if !cinema.shown.isEmpty { light(cinema.relayState.isOnline && cinema.account?.balance ?? 1 > 0 && cinema.account?.blocked == nil) }
                         Text(!cinema.shown.isEmpty && !cinema.relayState.isOnline ? "Offline" : cinema.account.map { "\($0.balance.credit) left" } ?? "Credit").monospacedDigit()
                     }
                 }

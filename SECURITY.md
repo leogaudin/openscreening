@@ -18,5 +18,6 @@ picked up and a follow-up when a fix ships. Please give a fix a chance to land b
 
 ## Scope
 
-The app is sandboxed and has no server. It talks only to the storage you connect. How films are protected, and the
+The app is sandboxed. It talks only to the storage you connect and to the relay, and accepts no connections itself. The
+relay in `relay` is part of the scope. How films are protected, and the
 limits of that, are in [How private is a film?](docs/privacy-of-films.md)

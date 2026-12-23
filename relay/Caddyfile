@@ -1,0 +1,12 @@
+# Gets the certificate by itself. Visits are not written down, and neither are errors, because they would name the viewer's address.
+{
+	log default {
+		exclude http.log http.handlers
+	}
+}
+
+{$DOMAIN} {
+	reverse_proxy relay:8080 {
+		flush_interval -1
+	}
+}

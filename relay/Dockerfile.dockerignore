@@ -1,0 +1,4 @@
+*
+!relay/*.mjs
+!relay/*.pem
+!Sources/ScreeningKit/Resources/player.html

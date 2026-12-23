@@ -13,8 +13,10 @@ make project   # then open App/OpenScreening.xcodeproj
 It checks that the player page is up to date, runs the tests and builds the app. Logic belongs in `Sources`, with
 tests; the app in `App` is views and wiring. After a change in `web`, run `make page`.
 
-The tests in `LiveTests.swift` need a storage, so they are skipped unless the `S3_` variables are set. Say so in the
-pull request if you change how films are uploaded and could not run them.
+Some tests need a server, and are skipped without one. Say so in the pull request if you could not run them:
+
+- `LiveTests.swift` needs a storage: set the `S3_` variables.
+- `RelayTests.swift` needs a relay: run `make relay` in another window, and set `RELAY_URL=http://localhost:8080`.
 
 ## Before you open a pull request
 

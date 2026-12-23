@@ -1,0 +1,22 @@
+# The relay on a server of its own: DOMAIN=relay.example.com docker compose up -d --build
+name: openscreening-relay
+services:
+  relay:
+    build: { context: .., dockerfile: relay/Dockerfile }
+    restart: unless-stopped
+    init: true
+    read_only: true
+    environment:
+      BEHIND_PROXY: "1"
+      FREE_GB: ${FREE_GB:-5}
+      FREE_GB_A_DAY: ${FREE_GB_A_DAY:-200}
+      PRODUCTS: ${PRODUCTS:-}
+      TAKES_SANDBOX: ${TAKES_SANDBOX:-}
+    volumes: [credit:/data]
+  web:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment: { DOMAIN: "${DOMAIN:?set DOMAIN to the address of this relay}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
+volumes: { credit: {}, certificates: {} }

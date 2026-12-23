@@ -4,18 +4,22 @@
 
 1. The Mac makes a random 256-bit key for each film.
 2. Every few seconds of video are encrypted with AES-128, and the title, cover and captions with AES-256.
-3. Only then is anything uploaded.
+3. Only then does anything leave the Mac.
 
 | Who can watch | Where the key is |
 |---|---|
 | Only with the link | In the link, after the `#`. Browsers never send that part to the server. |
 | With a password | On the page, locked with the password (PBKDF2, 600,000 rounds). |
-| Anyone | On the page. |
+| Anyone, only on your own storage | On the page. |
+
+A film goes one of two ways. **From your Mac**, it passes a relay that sends it on and keeps nothing. **From your own
+storage**, it is uploaded once and stays there. Files to download are locked with a key of the same film.
 
 ## What it protects
 
 - Someone who gets into the bucket, or finds a file's address, sees encrypted data without a title.
 - The storage company can't watch the film from the files it stores.
+- The relay can't watch it from what passes. It refuses a film whose key is not locked.
 
 ## What it doesn't
 
@@ -25,8 +29,10 @@
   suggested one, or a long one.
 - **Changing who can watch keeps the key.** Someone who had the old link could still open the film with some skill. To
   lock everyone out, take the film offline and add it again.
-- **The storage delivers the page.** A dishonest storage company could change the page to catch the key, as any web host
+- **The storage or the relay delivers the page.** A dishonest one could change the page to catch the key, as any web host
   could.
-- **The bucket sees visits.** It can log the internet address of viewers and when they watched.
+- **They see visits.** They handle the internet address of viewers, when they watched and how much. Our relay doesn't
+  write that down. Your storage company may.
+- **Links from the same Mac look related.** The first part of the address is the same for every film on that Mac.
 
 The key also stays in the Mac's keychain, so that the app can show the link again. A password is not kept anywhere.

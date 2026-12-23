@@ -16,7 +16,9 @@ struct CreditSheet: View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
                 Text(cinema.account.map { $0.balance.credit + " left" } ?? "Credit").font(.system(size: 28, weight: .bold)).tracking(-0.6).contentTransition(.numericText())
-                if let account = cinema.account {
+                if let why = cinema.account?.blocked {
+                    Text("The relay doesn't show films from this Mac any more: \(why)").foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
+                } else if let account = cinema.account {
                     Text(account.balance > 0 ? "Enough for about \(max(1, Int(Double(account.balance) / Self.viewing))) viewings of a 10-minute film." : "Viewers can't open your films until you add credit.")
                         .foregroundStyle(account.balance > 0 ? Palette.quiet : Palette.bad)
                 }

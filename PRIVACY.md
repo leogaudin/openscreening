@@ -1,14 +1,19 @@
 # Privacy Policy
 
-*Applies to the OpenScreening app for Mac.*
+*Applies to the OpenScreening app for Mac, and to the relay that it uses.*
 
-OpenScreening does not collect your data. There is no account, no analytics, no advertising and no tracking, and the
-app has no servers of ours to send anything to.
+There is no sign-up, no analytics, no advertising and no tracking.
 
-- **Your films** are converted and encrypted on your Mac, then sent to the storage you connect, and nowhere else.
+- **Your films** are converted and encrypted on your Mac. From there they go to your viewers through the relay, or to
+  the storage you connect, whichever you choose for each film.
+- **The relay** passes locked films on. It never gets a key, and keeps no film, no film's name, no viewer's address and
+  no list of visits. While it runs, it counts in memory how much each internet address loads, to stop abuse, and forgets that
+  every day.
+- **Your credit** at the relay belongs to a random name that your Mac made up. The relay keeps this name, the balance,
+  how much was sent each day, and Apple's number of each purchase. It does not know who you are.
 - **Your storage key** and the keys of your films are kept in the Mac's keychain.
 - **The pages** you share load nothing from other sites and set no cookies. If you ask for
-  notes, what a viewer writes stays in their browser until they send it to you. Your storage provider can log visits, under
+  notes, what a viewer writes stays in their browser until they send it to you. If you use your own storage, its provider can log visits, under
   its own terms.
 
 OpenScreening is open source (AGPL-3.0): everything stated here can be checked in the code.

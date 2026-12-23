@@ -79,14 +79,18 @@ export function createRelay({ ledger, player, products = {}, bundle, root, takes
     if (line.open.size >= QUESTIONS_AT_ONCE) throw new Trouble(503, "busy");
     return new Promise((resolve, reject) => {
       const id = randomBytes(12).toString("base64url"), asked = Date.now();
+      let timer;
       const settle = (end) => (value) => { clearTimeout(timer); res.off("close", left); line.open.delete(id); end(value); };
       const question = { take, done: settle(resolve), fail: settle(reject) };
       const left = () => question.fail(new Trouble(499, "left"));
-      const timer = setTimeout(() => {
-        question.fail(new Trouble(504, "asleep"));
+      const wait = () => { timer = setTimeout(() => {
+        // A slow Mac is still busy with other answers: this one will come.
+        if (line.heard > Math.max(asked, Date.now() - patience)) return wait();
         // Not a word since the question: the Mac went to sleep without closing the line.
-        if (line.heard < asked) line.res.destroy();
-      }, patience);
+        question.fail(new Trouble(504, "asleep"));
+        line.res.destroy();
+      }, patience); };
+      wait();
       question.taken = () => clearTimeout(timer);
       res.on("close", left);
       line.open.set(id, question);
@@ -120,11 +124,13 @@ export function createRelay({ ledger, player, products = {}, bundle, root, takes
   /** Counts what passes, and stops when the credit is used up. */
   function meter(name, address) {
     let open = 0;
+    const line = lines.get(name);
     const book = () => { if (open) ledger.sent(name, open); open = 0; };
     return async function* (body) {
       try {
         for await (const piece of body) {
           open += piece.length;
+          line.heard = Date.now();
           if (count(name, address, piece.length) > perAddress) throw new Trouble(429, "address");
           if (open >= BOOK_EVERY) { book(); if (ledger.account(name).balance <= 0) throw new Trouble(503, "credit"); }
           yield piece;

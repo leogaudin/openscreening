@@ -117,6 +117,19 @@ test("a Mac that goes away, or says nothing", async () => {
   assert.equal((await r.get(`/${name}/abcdefgh1234`)).statusCode, 200);
 });
 
+test("a slow Mac is not taken for a silent one", async () => {
+  const r = await start({ patience: 150 }), secret = r.secret(), { name } = await r.account(secret), slow = randomBytes(80_000);
+  const film = Object.assign(() => Readable.from((async function* () { for (let i = 0; i < 8; i++) { yield slow.subarray(i * 10_000, (i + 1) * 10_000); await new Promise((r) => setTimeout(r, 80)); } })()), { size: slow.length });
+  const m = await mac(r.base, secret, (_, file) => (file === "slow.bin" ? film : video), { silent: true });
+  const first = r.get(`/${name}/abcdefgh1234.files/slow.bin`).then(read), second = r.get(`/${name}/abcdefgh1234.files/1080.bin`).then(read);
+  await until(() => m.seen.length === 2);
+  // One upload at a time: the second viewer waits four times as long as the relay's patience.
+  await m.reply(m.seen.find((q) => q.file === "slow.bin"));
+  await m.reply(m.seen.find((q) => q.file === "1080.bin"));
+  assert.ok((await first).equals(slow));
+  assert.ok((await second).equals(video));
+});
+
 test("nobody can answer for somebody else's Mac", async () => {
   const r = await start(), secret = r.secret(), thief = r.secret(), { name } = await r.account(secret);
   await r.account(thief);

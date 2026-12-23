@@ -1,10 +1,10 @@
 .DEFAULT_GOAL := help
-.PHONY: help ci page check-page project test build
+.PHONY: help ci page check-page project test test-relay relay build
 
 help:       ## Show the commands
 	@grep -E '^[a-z-]+: .*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 12
 
-ci: check-page test build ## Everything GitHub checks
+ci: check-page test-relay test build ## Everything GitHub checks
 
 page:       ## Put the player page together from web/
 	@python3 web/build.py
@@ -17,6 +17,12 @@ project:    ## Generate the Xcode project (needs XcodeGen)
 
 test:       ## Run the tests
 	@swift test
+
+test-relay: ## Test the relay (needs Node 24)
+	@cd relay && node --test
+
+relay:      ## Run a relay on this Mac, at http://localhost:8080
+	@cd relay && FREE_GB_A_DAY=100000 node main.mjs
 
 build: project ## Build the app
 	@cd App && xcodebuild build -project OpenScreening.xcodeproj -scheme OpenScreening -configuration Release \
