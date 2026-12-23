@@ -37,6 +37,7 @@ struct ContentView: View {
             if case .success(let url) = $0 { Task { await cinema.open(url) } }
         }
         .sheet(isPresented: $cinema.isSettingUp) { StorageSheet(cinema: cinema) }
+        .sheet(isPresented: $cinema.isBuying) { CreditSheet(cinema: cinema) }
         .alert(cinema.message ?? "", isPresented: Binding(get: { cinema.message != nil }, set: { if !$0 { cinema.message = nil } })) {}
         #if DEBUG
         .task { await Debug.run(cinema) }
@@ -53,17 +54,31 @@ struct TopBar: View {
                 Button { cinema.close() } label: { Label("Films", systemImage: "chevron.left") }.buttonStyle(Secondary())
             }
             Spacer()
-            Button { cinema.isSettingUp = true } label: {
-                HStack(spacing: 8) {
-                    Circle().fill(cinema.storage == nil ? Palette.bad : Color(0x4FB477)).frame(width: 7, height: 7)
-                    Text(cinema.storage == nil ? "Connect storage" : "\(cinema.form.provider.rawValue) · \(cinema.form.bucket)")
+            if cinema.relay != nil {
+                Button { cinema.isBuying = true } label: {
+                    HStack(spacing: 8) {
+                        if !cinema.shown.isEmpty { light(cinema.relayState.isOnline && cinema.account?.balance ?? 1 > 0) }
+                        Text(!cinema.shown.isEmpty && !cinema.relayState.isOnline ? "Offline" : cinema.account.map { "\($0.balance.credit) left" } ?? "Credit").monospacedDigit()
+                    }
                 }
+                .buttonStyle(Secondary()).disabled(cinema.isWorking)
             }
-            .buttonStyle(Secondary()).disabled(cinema.isWorking)
+            // With a relay, a storage is an extra: it shows up here once there is one.
+            if cinema.relay == nil || cinema.storage != nil {
+                Button { cinema.isSettingUp = true } label: {
+                    HStack(spacing: 8) {
+                        light(cinema.storage != nil)
+                        Text(cinema.storage == nil ? "Connect storage" : "\(cinema.form.provider.rawValue) · \(cinema.form.bucket)")
+                    }
+                }
+                .buttonStyle(Secondary()).disabled(cinema.isWorking)
+            }
         }
         .padding(.leading, 98).padding(.trailing, 18).frame(height: 52)
         .overlay { Text("OpenScreening").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet) }
     }
+
+    private func light(_ isGood: Bool) -> some View { Circle().fill(isGood ? Palette.good : Palette.bad).frame(width: 7, height: 7) }
 }
 
 // MARK: Home
@@ -75,7 +90,7 @@ struct Foyer: View {
 
     var body: some View {
         if cinema.films.isEmpty {
-            DropScreen(isTargeted: isTargeted, choose: choose)
+            DropScreen(isTargeted: isTargeted, staysHere: cinema.relay != nil, choose: choose)
                 .frame(maxWidth: 820).padding(.horizontal, 40).padding(.bottom, 40)
         } else {
             ScrollView {
@@ -104,6 +119,7 @@ struct Foyer: View {
 /// An empty cinema screen, lit from the projector, waiting for a film.
 struct DropScreen: View {
     let isTargeted: Bool
+    let staysHere: Bool
     let choose: () -> Void
 
     var body: some View {
@@ -118,7 +134,7 @@ struct DropScreen: View {
                 if isTargeted { RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.bulb, lineWidth: 4) }
                 VStack(spacing: 14) {
                     Text("Drop a film").font(.system(size: 44, weight: .bold)).tracking(-1.2)
-                    Text("Get a page to share, on storage you own.").font(.system(size: 16)).opacity(0.7)
+                    Text(staysHere ? "Get a link to share. The film stays on this Mac." : "Get a page to share, on storage you own.").font(.system(size: 16)).opacity(0.7)
                     Button("Choose a file", action: choose)
                         .buttonStyle(.plain).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 22).frame(height: 44).background(Color(0x1B1916), in: .capsule).padding(.top, 10)
@@ -131,7 +147,7 @@ struct DropScreen: View {
             HStack(spacing: 30) {
                 step("film", "Converted on this Mac")
                 step("lock", "Locked before it leaves")
-                step("externaldrive.badge.icloud", "Stored where you decide")
+                if staysHere { step("play.circle", "Plays in any browser") } else { step("externaldrive.badge.icloud", "Stored where you decide") }
             }
         }
     }
@@ -150,6 +166,7 @@ struct FilmCard: View {
     @State private var isRemoving = false
     @State private var isChanging = false
     @State private var isReading = false
+    @State private var isOffering = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -180,13 +197,21 @@ struct FilmCard: View {
                 .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
             VStack(alignment: .leading, spacing: 3) {
                 Text(film.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                HStack(spacing: 5) {
-                    Image(systemName: film.kind.icon).imageScale(.small)
-                    Text(film.kind.name)
-                    Text("·")
-                    Text(film.bytes.fileSize)
+                TimelineView(.periodic(from: .now, by: 5)) { time in
+                    HStack(spacing: 5) {
+                        if cinema.isWatched(film, at: time.date) {
+                            Circle().fill(Palette.good).frame(width: 7, height: 7)
+                            Text("Someone is watching").foregroundStyle(Palette.ink)
+                        } else {
+                            Image(systemName: film.kind.icon).imageScale(.small)
+                            Text(film.kind.name)
+                            Text("·")
+                            Text(film.bytes.fileSize)
+                            if film.place == .mac { Text("on this Mac") }
+                        }
+                    }
+                    .font(.system(size: 12)).foregroundStyle(Palette.quiet)
                 }
-                .font(.system(size: 12)).foregroundStyle(Palette.quiet)
             }
         }
         .onHover { isHovered = $0 }
@@ -198,16 +223,18 @@ struct FilmCard: View {
                 NSPasteboard.general.setString(cinema.embedCode(film), forType: .string)
             }
             Button("Notes…") { isReading = true }
+            Button("Files to Download…") { isOffering = true }
             Button("Who Can Watch…") { isChanging = true }
             Divider()
             Button("Take Offline…", role: .destructive) { isRemoving = true }
         }
         .sheet(isPresented: $isReading) { NotesSheet(library: cinema.library, film: film) }
+        .sheet(isPresented: $isOffering) { DownloadsSheet(cinema: cinema, film: film) }
         .sheet(isPresented: $isChanging) { AudienceSheet(cinema: cinema, film: film) }
         .confirmationDialog("Take “\(film.title)” offline?", isPresented: $isRemoving) {
             Button("Take Offline", role: .destructive) { Task { await cinema.remove(film) } }
         } message: {
-            Text("The page and the video are deleted from your storage. Your original file stays.")
+            Text(film.place == .mac ? "The link stops working, and the locked copy on this Mac is deleted. Your original file stays." : "The page and the video are deleted from your storage. Your original file stays.")
         }
     }
 

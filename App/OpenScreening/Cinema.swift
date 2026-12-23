@@ -6,6 +6,7 @@ import ScreeningKit
 /// A film being prepared: what the person has chosen so far.
 struct Draft {
     var source: URL
+    var place: Film.Place
     var info: FilmInfo
     var title: String
     var by: String
@@ -118,20 +119,30 @@ struct StorageForm: Codable, Equatable {
 @MainActor @Observable
 final class Cinema {
     let library: Library
+    /// Nil when this copy of the app has no relay.
+    let relay: Relay?
     private let secrets: any Secrets
     private(set) var films: [Film] = []
     var draft: Draft?
     var job: Job?
     var form = StorageForm()
     var isSettingUp = false
+    var isBuying = false
     var message: String?
     private var work: Task<Void, Never>?
     /// Converted but not fully uploaded yet.
     private var converted: Prepared?
     private var posters: [UUID: NSImage] = [:]
 
-    init(folder: URL, secrets: any Secrets) throws {
+    // Films shown from this Mac.
+    var account: RelayAccount?
+    var relayState = Relay.State.connecting
+    var showing: [Task<Void, Never>] = []
+    var watched: [String: Date] = [:]
+
+    init(folder: URL, secrets: any Secrets, relay address: URL?) throws {
         self.secrets = secrets
+        relay = try address.map { Relay(address: $0, secret: try Self.relaySecret(in: secrets)) }
         library = try Library(folder: folder, secrets: secrets)
         films = library.films
         if let data = UserDefaults.standard.data(forKey: "storage"), let saved = try? JSONDecoder().decode(StorageForm.self, from: data) { form = saved }
@@ -149,7 +160,10 @@ final class Cinema {
         }
     }
 
-    func reload() { films = library.films }
+    func reload() {
+        films = library.films
+        keepShowing()
+    }
 
     // MARK: A new film
 
@@ -161,7 +175,8 @@ final class Cinema {
             let name = url.deletingPathExtension().lastPathComponent.replacing("_", with: " ")
             let cover = await Studio.goodCover(url, duration: info.duration)
             job = nil
-            draft = Draft(source: url, info: info, title: name, by: UserDefaults.standard.string(forKey: "by") ?? "", posterAt: cover)
+            let place = relay == nil ? .storage : UserDefaults.standard.string(forKey: "place").flatMap(Film.Place.init) ?? .mac
+            draft = Draft(source: url, place: place, info: info, title: name, by: UserDefaults.standard.string(forKey: "by") ?? "", posterAt: cover)
             await refreshPoster()
         } catch {
             message = error.localizedDescription
@@ -174,8 +189,9 @@ final class Cinema {
     }
 
     func start() {
-        guard let draft, let storage, !isWorking else { return }
+        guard let draft, !isWorking else { return }
         UserDefaults.standard.set(draft.by, forKey: "by")
+        UserDefaults.standard.set(draft.place.rawValue, forKey: "place")
         forgetConverted()
         job = .converting(0)
         let folder = Self.workFolder()
@@ -189,7 +205,7 @@ final class Cinema {
                     asksForNotes: draft.asksForNotes, named: draft.kind == .open, into: folder
                 ) { share in Task { @MainActor in if case .converting = self.job { self.job = .converting(share) } } }
                 converted = ready
-                try await upload(ready, access: draft.access, to: storage)
+                try await deliver(ready, draft)
             } catch {
                 stopped(by: error)
             }
@@ -199,7 +215,7 @@ final class Cinema {
 
     /// After a failure. A film that was already converted only has to be uploaded.
     func retry() {
-        guard let converted, let draft, let storage else {
+        guard let converted, let draft else {
             job = nil
             return start()
         }
@@ -207,19 +223,26 @@ final class Cinema {
         work = Task {
             let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Uploading a film")
             defer { ProcessInfo.processInfo.endActivity(awake) }
-            do { try await upload(converted, access: draft.access, to: storage) } catch { stopped(by: error) }
+            do { try await deliver(converted, draft) } catch { stopped(by: error) }
         }
     }
 
-    private func upload(_ ready: Prepared, access: Access, to storage: Storage) async throws {
-        job = .uploading(0)
-        _ = try await Studio.upload(ready, access: access, to: storage) { share in
-            Task { @MainActor in if case .uploading = self.job { self.job = .uploading(share) } }
+    /// The last step: onto this Mac's shelf, or into the storage.
+    private func deliver(_ ready: Prepared, _ draft: Draft) async throws {
+        let film: Film
+        if draft.place == .mac, let relay {
+            film = try library.host(ready, access: draft.access, page: relay.page(ready.slug, of: try await signIn(to: relay)))
+        } else {
+            guard let storage else { throw LibraryError.noStorage }
+            job = .uploading(0)
+            _ = try await Studio.upload(ready, access: draft.access, to: storage) { share in
+                Task { @MainActor in if case .uploading = self.job { self.job = .uploading(share) } }
+            }
+            film = try library.add(ready, access: draft.access, page: storage.link(ready.slug))
         }
-        let film = try library.add(ready, access: access, page: storage.link(ready.slug))
-        films = library.films
         forgetConverted()
         job = .done(film)
+        reload()
     }
 
     private func stopped(by error: Error) {
@@ -285,16 +308,28 @@ final class Cinema {
     }
 
     func change(_ film: Film, access: Access) async throws {
-        guard let storage else { return isSettingUp = true }
         _ = try await library.change(film, access: access, on: storage)
-        films = library.films
+        reload()
+    }
+
+    func offer(_ file: URL, with film: Film, progress: @escaping @Sendable (Double) -> Void) async throws {
+        _ = file.startAccessingSecurityScopedResource()
+        defer { file.stopAccessingSecurityScopedResource() }
+        _ = try await library.offer(file, with: film, on: storage, progress: progress)
+        reload()
+    }
+
+    func withdraw(_ download: Download, from film: Film) async throws {
+        _ = try await library.withdraw(download, from: film, on: storage)
+        reload()
     }
 
     func remove(_ film: Film) async {
-        guard let storage else { return isSettingUp = true }
         do {
             try await library.remove(film, from: storage)
-            films = library.films
+            reload()
+        } catch LibraryError.noStorage {
+            isSettingUp = true
         } catch {
             message = error.localizedDescription
         }

@@ -41,7 +41,16 @@ struct Composer: View {
                 .scrollIndicators(.never).scrollClipDisabled()
 
                 VStack(alignment: .leading, spacing: 20) {
-                    Audience(kind: draft.kind, password: draft.password)
+                    if cinema.relay != nil {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Where it plays from").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
+                            Choice(options: [(.mac, "This Mac"), (.storage, "My storage")], selection: draft.place)
+                            Text(current.place == .mac ? "Nothing to set up. Viewers can watch while this Mac is awake." : "Always online, in your own bucket.")
+                                .font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                        }
+                        .onChange(of: current.place) { if current.place == .mac, current.kind == .open { cinema.draft?.kind = .link } }
+                    }
+                    Audience(kind: draft.kind, password: draft.password, place: current.place)
                     captions(current)
                     Toggle(isOn: draft.asksForNotes) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -52,7 +61,7 @@ struct Composer: View {
                     }
                     .toggleStyle(.switch).controlSize(.small).tint(Palette.bulb)
                     Spacer(minLength: 0)
-                    if cinema.storage == nil {
+                    if current.place == .storage, cinema.storage == nil {
                         Button("Connect storage") { cinema.isSettingUp = true }.buttonStyle(Primary(large: true))
                     } else {
                         Button("Start the screening") { cinema.start() }
@@ -95,7 +104,7 @@ struct Composer: View {
 
     private func facts(_ d: Draft) -> String {
         "\(clock(d.info.duration)) · \(d.info.width) × \(d.info.height) · \(Int(d.info.frameRate.rounded())) frames/s" + (d.info.hasAudio ? "" : " · no sound")
-            + " · about \(d.ladder.bytes(for: d.info).formatted(.byteCount(style: .file))) online"
+            + " · about \(d.ladder.bytes(for: d.info).fileSize)" + (d.place == .mac ? "" : " online")
     }
 
     private func captions(_ current: Draft) -> some View {

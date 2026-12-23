@@ -5,9 +5,10 @@ import SwiftUI
 
 /// Opens the app in a given state and takes a picture of its window:
 ///
-///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience
+///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience|downloads|credit
 ///                   -debugFilm <file> -debugFilms <folder> -debugSnapshot <name> -debugSize 1120x740 -appearance dark|light
-///                   -debugStart YES to really convert and upload, with the storage from the S3_ variables
+///                   -debugStart YES to really convert and show, with the storage from the S3_ variables or the relay from RELAY_URL
+///                   -debugStay YES to close the window afterwards and keep running
 ///
 /// Files are read from and written to the app's own temporary folder. Debug builds only.
 @MainActor
@@ -19,7 +20,8 @@ enum Debug {
         guard let stage = UserDefaults.standard.string(forKey: "debugStage") else { return nil }
         let folder = temporary.appending(path: "debug-library-\(UUID().uuidString)")
         let secrets = ShortMemory()
-        let cinema = try Cinema(folder: folder, secrets: secrets)
+        let relay = ProcessInfo.processInfo.environment["RELAY_URL"].flatMap(URL.init(string:))
+        let cinema = try Cinema(folder: folder, secrets: secrets, relay: relay)
         if stage != "empty" {
             let e = ProcessInfo.processInfo.environment
             cinema.form = StorageForm(provider: e["S3_ENDPOINT"] == nil ? .cloudflare : .other, endpoint: e["S3_ENDPOINT"] ?? "https://demo.r2.cloudflarestorage.com",
@@ -38,7 +40,7 @@ enum Debug {
         if let size = defaults.string(forKey: "debugSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             NSApp.windows.first { $0.isVisible }?.setContentSize(CGSize(width: size[0], height: size[1]))
         }
-        if ["foyer", "notes", "audience"].contains(stage), let folder = defaults.string(forKey: "debugFilms") { await fill(cinema, from: URL(fileURLWithPath: folder)) }
+        if ["foyer", "notes", "audience", "downloads"].contains(stage), let folder = defaults.string(forKey: "debugFilms") { await fill(cinema, from: URL(fileURLWithPath: folder)) }
         if let film = defaults.string(forKey: "debugFilm") {
             await cinema.open(URL(fileURLWithPath: film))
             cinema.draft?.title = defaults.string(forKey: "debugTitle") ?? cinema.draft?.title ?? ""
@@ -49,6 +51,7 @@ enum Debug {
         case "converting": cinema.job = .converting(0.62)
         case "failed": cinema.job = .failed(Storage.Failure(status: 403, code: "AccessDenied").localizedDescription)
         case "storage": cinema.isSettingUp = true
+        case "credit": cinema.isBuying = true
         case "done":
             let slug = "the-long-way-home-7fk2mq9x"
             cinema.job = .done(Film(id: UUID(), slug: slug, title: cinema.draft?.title ?? "", kind: .open, duration: 60, bytes: 90_000_000,
@@ -65,13 +68,29 @@ enum Debug {
             default: text = "stopped"
             }
             try? text.write(to: temporary.appending(path: "debug-result.txt"), atomically: true, encoding: .utf8)
+            if defaults.bool(forKey: "debugStay") {
+                cinema.close()
+                return NSApp.windows.filter(\.isVisible).forEach { $0.close() }
+            }
         }
         guard let name = defaults.string(forKey: "debugSnapshot") else { return }
         try? await Task.sleep(for: .milliseconds(1800))
-        if let film = cinema.films.first, stage == "notes" || stage == "audience" {
+        if let film = cinema.films.first, ["notes", "audience", "downloads"].contains(stage) {
             let sample = "0:02.40 The title is too small on a phone\n0:05.10 Love this shot, can it stay a second longer?\n— Anna\n0:09.80 Music comes in too early\n— Bo"
             try? cinema.library.save(Note.parse(sample), for: film)
-            let view = stage == "notes" ? AnyView(NotesSheet(library: cinema.library, film: film)) : AnyView(AudienceSheet(cinema: cinema, film: film))
+            if stage == "downloads", cinema.relay != nil {
+                let clip = Data(count: 1_840_000)
+                for name in ["The Long Way Home, final.mov", "Subtitles.srt"] {
+                    let file = temporary.appending(path: name)
+                    try? (name.hasSuffix("srt") ? clip.prefix(4200) : clip).write(to: file)
+                    if let now = cinema.films.first(where: { $0.id == film.id }) { try? await cinema.offer(file, with: now) { _ in } }
+                }
+            }
+            let view = switch stage {
+            case "notes": AnyView(NotesSheet(library: cinema.library, film: film))
+            case "audience": AnyView(AudienceSheet(cinema: cinema, film: film))
+            default: AnyView(DownloadsSheet(cinema: cinema, film: film))
+            }
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.appearance = NSAppearance(named: defaults.string(forKey: "appearance") == "light" ? .aqua : .darkAqua)
             window.styleMask = [.borderless]
@@ -94,7 +113,13 @@ enum Debug {
             let rendition = Rendition(file: "1080.bin", width: 1920, height: 1080, codecs: "", peak: 0, average: 0, header: Data(), pieces: [.init(offset: 0, length: bytes, duration: info.duration)])
             let details = Details(title: title, by: "", note: "", duration: info.duration, width: info.width, height: info.height, frameRate: info.frameRate, asksForNotes: true, poster: poster, captions: [], renditions: [rendition])
             let kind: Access = [.link, .password("x"), .open][i % 3]
-            _ = try? cinema.library.add(Prepared(slug: "demo-\(i)", folder: folder, vault: vault, details: details), access: kind, page: URL(string: "https://films.example.com/demo-\(i)")!)
+            let ready = Prepared(slug: "demo-\(i)", folder: temporary, vault: vault, details: details), page = URL(string: "https://films.example.com/demo-\(i)")!
+            if cinema.relay != nil, kind != .open {
+                try? Data().write(to: temporary.appending(path: rendition.file))
+                _ = try? cinema.library.host(ready, access: kind, page: page)
+            } else {
+                _ = try? cinema.library.add(ready, access: kind, page: page)
+            }
         }
         cinema.reload()
     }

@@ -39,7 +39,7 @@ struct Premiere: View {
     private var isDone: Bool { if case .done = cinema.job { true } else { false } }
     private var share: Double {
         switch cinema.job {
-        case .converting(let p): p / 2
+        case .converting(let p): draft.place == .mac ? p * 0.999 : p / 2
         case .uploading(let p): 0.5 + p * 0.499
         default: 1
         }
@@ -60,7 +60,10 @@ struct Premiere: View {
 
     private func done(_ film: Film) -> some View {
         VStack(spacing: 18) {
-            Text("Your film is showing").font(.system(size: 30, weight: .bold)).tracking(-0.7)
+            VStack(spacing: 6) {
+                Text("Your film is showing").font(.system(size: 30, weight: .bold)).tracking(-0.7)
+                if film.place == .mac { Text("It plays from this Mac: keep the Mac awake and the app open. You can close the window.").foregroundStyle(Palette.quiet) }
+            }
             row("link", cinema.library.link(film).absoluteString, "Copy link", large: true)
             if case .password = draft.access { row("lock", draft.password, "Copy password") }
             HStack(spacing: 10) {

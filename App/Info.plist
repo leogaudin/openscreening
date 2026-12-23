@@ -29,5 +29,7 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>OpenScreeningRelay</key>
+	<string>$(RELAY_ADDRESS)</string>
 </dict>
 </plist>

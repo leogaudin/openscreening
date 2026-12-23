@@ -1,18 +1,26 @@
 import ScreeningKit
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     var cinema: Cinema?
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { cinema?.isWorking != true }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc private func wake() { cinema?.wake() }
+
+    /// Films shown from this Mac go on without a window: the menu bar has the app then.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { cinema?.isWorking != true && cinema?.shown.isEmpty != false }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard cinema?.isWorking == true else { return .terminateNow }
-        let alert = NSAlert()
-        alert.messageText = "Quit while the film is on its way?"
-        alert.informativeText = "The film is not online yet, and would have to start again."
+        guard let cinema, cinema.isWorking || !cinema.shown.isEmpty else { return .terminateNow }
+        let alert = NSAlert(), count = cinema.shown.count
+        alert.messageText = cinema.isWorking ? "Quit while the film is on its way?" : count == 1 ? "Stop showing “\(cinema.shown[0].title)”?" : "Stop showing \(count) films?"
+        alert.informativeText = cinema.isWorking ? "The film is not online yet, and would have to start again." : "Viewers can watch again when you open the app the next time."
         alert.addButton(withTitle: "Keep Going")
         alert.addButton(withTitle: "Quit")
+        NSApp.activate()
         return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
     }
 }
@@ -27,7 +35,9 @@ struct OpenScreeningApp: App {
         Window("OpenScreening", id: "main") {
             Group {
                 switch opened {
-                case .success(let cinema): ContentView(cinema: cinema).onAppear { delegate.cinema = cinema }
+                case .success(let cinema):
+                    ContentView(cinema: cinema).onAppear { delegate.cinema = cinema }
+                        .task { cinema.keepShowing(); await cinema.redeemOpenPurchases() }
                 case .failure(let error):
                     ContentUnavailableView("The library could not be read", systemImage: "film", description: Text(error.localizedDescription))
                 }
@@ -38,6 +48,31 @@ struct OpenScreeningApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1120, height: 740)
         .commands { CommandGroup(replacing: .newItem) {} }
+
+        MenuBarExtra(isInserted: .constant(!shown.isEmpty)) {
+            if case .success(let cinema) = opened { ShowingMenu(cinema: cinema) }
+        } label: {
+            Image(systemName: "film").accessibilityLabel("OpenScreening")
+        }
+    }
+
+    private var shown: [Film] { (try? opened.get().shown) ?? [] }
+}
+
+/// The app's place in the menu bar while films are shown from this Mac.
+struct ShowingMenu: View {
+    @Bindable var cinema: Cinema
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text(cinema.relayState.isOnline ? "Showing \(cinema.shown.count == 1 ? "1 film" : "\(cinema.shown.count) films")" : "Offline. Trying again…")
+        if let account = cinema.account { Text("\(account.balance.credit) of credit left") }
+        Divider()
+        ForEach(cinema.shown.prefix(8)) { film in Button("Copy Link to “\(film.title)”") { cinema.copyLink(film) } }
+        Divider()
+        Toggle("Open at Login", isOn: $cinema.opensAtLogin)
+        Button("Open OpenScreening") { openWindow(id: "main"); NSApp.activate() }
+        Button("Quit") { NSApp.terminate(nil) }
     }
 }
 
@@ -47,6 +82,6 @@ extension Cinema {
         if let debug = try Debug.cinema() { return debug }
         #endif
         clearLeftovers()
-        return try Cinema(folder: .applicationSupportDirectory.appending(path: "Library"), secrets: Keychain(service: "org.leogaudin.openscreening"))
+        return try Cinema(folder: .applicationSupportDirectory.appending(path: "Library"), secrets: Keychain(service: "org.leogaudin.openscreening"), relay: relayAddress)
     }
 }

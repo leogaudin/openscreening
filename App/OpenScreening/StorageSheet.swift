@@ -14,19 +14,7 @@ struct StorageSheet: View {
                 Text("Connect your storage").font(.system(size: 24, weight: .bold)).tracking(-0.5)
                 Text("Films go straight from this Mac to a bucket in your own account.").foregroundStyle(Palette.quiet)
             }
-            HStack(spacing: 8) {
-                ForEach(StorageForm.Provider.allCases) { p in
-                    let isOn = form.provider == p
-                    Button { form.provider = p } label: {
-                        Text(p.rawValue).font(.system(size: 13, weight: isOn ? .semibold : .regular)).lineLimit(1)
-                            .frame(maxWidth: .infinity).frame(height: 38)
-                            .background(isOn ? Palette.bulb.opacity(0.15) : Palette.panel, in: .rect(cornerRadius: Palette.radius))
-                            .overlay(RoundedRectangle(cornerRadius: Palette.radius).stroke(isOn ? Palette.bulb : Palette.hairline, lineWidth: isOn ? 1.5 : 1))
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
-                }
-            }
+            Choice(options: StorageForm.Provider.allCases.map { ($0, $0.rawValue) }, selection: $form.provider)
             VStack(alignment: .leading, spacing: 9) {
                 ForEach(Array(form.provider.steps.enumerated()), id: \.offset) { index, step in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {

@@ -27,6 +27,7 @@ enum Palette {
     /// Yellow text can't be read on paper, so words use a darker one by day.
     static let bulbText = Color(light: Color(0x8A6100), dark: Color(0xFFC83A))
     static let bad = Color(light: Color(0xB3341B), dark: Color(0xFF8468))
+    static let good = Color(0x4FB477)
     static let radius: CGFloat = 10
 }
 
@@ -119,9 +120,9 @@ extension Film.Kind {
         }
     }
 
-    var explanation: String {
+    func explanation(at place: Film.Place) -> String {
         switch self {
-        case .link: "The key is inside the link. Your storage never sees it."
+        case .link: place == .mac ? "The key is inside the link. We never see it." : "The key is inside the link. Your storage never sees it."
         case .password: "Viewers type a password you choose."
         case .open: "A public page. Your title shows in previews and search."
         }
@@ -138,6 +139,32 @@ extension Film.Kind {
 
 func clock(_ seconds: Double) -> String {
     Duration.seconds(seconds).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+}
+
+extension Relay.State {
+    var isOnline: Bool { self == .online }
+}
+
+/// A choice between a few things, all of them visible.
+struct Choice<Value: Hashable>: View {
+    let options: [(Value, String)]
+    @Binding var selection: Value
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(options, id: \.0) { value, name in
+                let isOn = selection == value
+                Button { selection = value } label: {
+                    Text(name).font(.system(size: 13, weight: isOn ? .semibold : .regular)).lineLimit(1)
+                        .frame(maxWidth: .infinity).frame(height: 38)
+                        .background(isOn ? Palette.bulb.opacity(0.15) : Palette.panel, in: .rect(cornerRadius: Palette.radius))
+                        .overlay(RoundedRectangle(cornerRadius: Palette.radius).stroke(isOn ? Palette.bulb : Palette.hairline, lineWidth: isOn ? 1.5 : 1))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+    }
 }
 
 extension Int {
