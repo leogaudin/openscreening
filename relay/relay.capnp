@@ -2,7 +2,11 @@
 using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
-  services = [(name = "relay", worker = .relay), (name = "data", disk = (path = "data", writable = true))],
+  services = [
+    (name = "relay", worker = .relay),
+    (name = "data", disk = (path = "data", writable = true)),
+    (name = "internet", network = (allow = [])), # The relay never calls anybody.
+  ],
   sockets = [(name = "http", address = "*:8080", http = (forwardedProtoHeader = "X-Forwarded-Proto"), service = "relay")],
 );
 

@@ -8,6 +8,7 @@ import SwiftUI
 ///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience|downloads|credit|relay
 ///                   -debugFilm <file> -debugFilms <folder> -debugSnapshot <name> -debugSize 1120x740 -appearance dark|light
 ///                   -debugStart YES to really convert and show, with the storage from the S3_ variables or the relay from RELAY_URL
+///                   -debugOwnRelay <address> -debugOwnKey <key> to move the films to another relay and back again
 ///                   -debugStay YES to close the window afterwards and keep running
 ///
 /// Files are read from and written to the app's own temporary folder. Debug builds only.
@@ -40,7 +41,7 @@ enum Debug {
         if let size = defaults.string(forKey: "debugSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             NSApp.windows.first { $0.isVisible }?.setContentSize(CGSize(width: size[0], height: size[1]))
         }
-        if ["foyer", "notes", "audience", "downloads"].contains(stage), let folder = defaults.string(forKey: "debugFilms") { await fill(cinema, from: URL(fileURLWithPath: folder)) }
+        if ["foyer", "notes", "audience", "downloads", "relay"].contains(stage), let folder = defaults.string(forKey: "debugFilms") { await fill(cinema, from: URL(fileURLWithPath: folder)) }
         if let film = defaults.string(forKey: "debugFilm") {
             await cinema.open(URL(fileURLWithPath: film))
             cinema.draft?.title = defaults.string(forKey: "debugTitle") ?? cinema.draft?.title ?? ""
@@ -72,6 +73,7 @@ enum Debug {
                 return NSApp.windows.filter(\.isVisible).forEach { $0.close() }
             }
         }
+        if let own = defaults.string(forKey: "debugOwnRelay") { await changeRelay(of: cinema, to: own, key: defaults.string(forKey: "debugOwnKey") ?? "") }
         guard let name = defaults.string(forKey: "debugSnapshot") else { return }
         try? await Task.sleep(for: .milliseconds(1800))
         if let film = cinema.films.first, ["notes", "audience", "downloads"].contains(stage) {
@@ -100,6 +102,35 @@ enum Debug {
             snapshot(name, of: NSApp.windows.first { $0.isVisible })
         }
         NSApp.terminate(nil)
+    }
+
+    /// Goes from the credit sheet to the relay sheet, tries a wrong key, moves to the other relay and comes back.
+    private static func changeRelay(of cinema: Cinema, to own: String, key: String) async {
+        var steps: [String] = []
+        func note(_ step: String) { steps.append("\(step): " + cinema.shown.map { cinema.library.link($0).absoluteString }.joined(separator: " ")) }
+        func picture(_ name: String) async {
+            try? await Task.sleep(for: .milliseconds(1500))
+            snapshot(name, of: NSApp.windows.first { $0.isVisible })
+        }
+        for sheet in [Cinema.Sheet.credit, .relay] {
+            cinema.sheet = sheet
+            try? await Task.sleep(for: .milliseconds(1200))
+        }
+        await picture("own-relay-sheet")
+        note("before")
+        do { try await cinema.connect(relay: own, key: key + "x") } catch { note("wrong key, \(error.localizedDescription)") }
+        do {
+            try await cinema.connect(relay: own, key: key)
+            note("own, \(cinema.sheet == nil ? "sheet closed" : "SHEET OPEN")")
+            await picture("own-relay-foyer")
+            note("own, \(cinema.relayState)")
+            cinema.sheet = .relay
+            await picture("own-relay-again")
+            try await cinema.leaveOwnRelay()
+            try? await Task.sleep(for: .milliseconds(800))
+            note("back, \(cinema.relayState)")
+        } catch { note("FAILED \(error)") }
+        try? steps.joined(separator: "\n").write(to: temporary.appending(path: "debug-result.txt"), atomically: true, encoding: .utf8)
     }
 
     /// Films for the foyer, made from clips in a folder without uploading anything.

@@ -16,7 +16,7 @@ tests; the app in `App` is views and wiring. After a change in `web`, run `make 
 Some tests need a server, and are skipped without one. Say so in the pull request if you could not run them:
 
 - `LiveTests.swift` needs a storage: set the `S3_` variables.
-- `RelayTests.swift` needs a relay: run `make relay` in another window, and set `RELAY_URL=http://localhost:8080`.
+- `RelayTests.swift` needs a relay and Node 24: run `make relay` in another window, and set `RELAY_URL=http://localhost:8080`.
 
 ## Before you open a pull request
 

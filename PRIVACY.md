@@ -6,11 +6,13 @@ There is no sign-up, no analytics, no advertising and no tracking.
 
 - **Your films** are converted and encrypted on your Mac. From there they go to your viewers through the relay, or to
   the storage you connect, whichever you choose for each film.
-- **The relay** passes locked films on. It gets no key, except of a film that you open to anyone. It keeps no film, no film's name, no viewer's address and
-  no list of visits. While it runs, it counts in memory how much each internet address loads, to stop abuse, and forgets that
-  every day.
-- **Your credit** at the relay belongs to a random name that your Mac made up. The relay keeps this name, the balance,
-  how much was sent each day, and Apple's number of each purchase. It does not know who you are.
+- **The relay** passes locked films on. It gets no key, except of a film that you open to anyone. It keeps no film, no
+  film's name, no viewer's address and no list of visits. While it runs, it counts in memory how much each internet address
+  loads, to stop abuse, and forgets that within a day.
+- **Your credit** at the relay belongs to a random name that your Mac made up. The relay keeps this name, what is left of
+  the credit, and the number of each purchase. It does not know who you are.
+- **The company that runs the computers** of a relay handles the same connections, under its own terms. That is Cloudflare
+  if you follow our guide for your own relay.
 - **Your storage key** and the keys of your films are kept in the Mac's keychain.
 - **The pages** you share load nothing from other sites and set no cookies. If you ask for
   notes, what a viewer writes stays in their browser until they send it to you. If you use your own storage, its provider can log visits, under

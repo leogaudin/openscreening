@@ -33,7 +33,7 @@ plays it in any current browser.
 - An Apple silicon Mac with macOS 15 or later.
 - One way to reach your viewers:
   - **From your Mac**, through a [relay](relay/README.md): a small server that passes the locked film on and keeps nothing.
-    Anyone can run one.
+    You can run your own for free.
   - **From your own storage**: Cloudflare R2, Amazon S3, Backblaze B2, or anything else that speaks the S3 protocol, such
     as Garage on your own server. [How to set one up](docs/storage.md).
 
