@@ -7,7 +7,7 @@ services:
     init: true
     read_only: true
     stop_grace_period: 2s # It would wait for the Macs to hang up, and they stay on the line.
-    environment: [ACCESS_KEY, ADMIN_KEY, OPEN_TO, FREE_GB, FREE_GB_A_DAY, SHOP, APPLE_PRODUCTS, APPLE_BUNDLE, APPLE_SANDBOX]
+    environment: [ACCESS_KEY, ADMIN_KEY, OPEN_TO, FREE_GB, FREE_GB_A_DAY, SHOP, APPLE_PRODUCTS, APPLE_BUNDLE, APPLE_SANDBOX, STRIPE_KEY, STRIPE_SECRET, STRIPE_PLANS]
     volumes: [data:/relay/data]
   web:
     image: caddy:2-alpine

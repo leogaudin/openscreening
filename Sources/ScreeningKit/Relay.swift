@@ -9,6 +9,15 @@ public struct RelayAccount: Codable, Sendable, Equatable {
         public var products: [String: Double]
     }
 
+    /// Credit for every month, paid on a page in the browser.
+    public struct Plan: Codable, Sendable, Equatable {
+        public var gb: Double
+        /// The price as people read it, for example €4.99.
+        public var costs: String
+        /// Where to change the card or cancel.
+        public var manage: URL
+    }
+
     /// Part of every link to a film on this Mac.
     public var name: String
     public var blocked: String?
@@ -16,8 +25,11 @@ public struct RelayAccount: Codable, Sendable, Equatable {
     public var left: Int?
     /// GB that the relay gives everybody each 30 days.
     public var free: Double?
-    /// Where to get more credit, if this relay has a shop.
+    /// Where to get more credit, if this relay has a shop. With a plan, this page sells it.
     public var shop: URL?
+    public var plan: Plan?
+    /// Whether this month of a plan is paid.
+    public var hasPlan: Bool?
     /// Nil when this relay sells nothing in the App Store.
     public var apple: Apple?
 

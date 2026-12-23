@@ -36,7 +36,7 @@ export class Account extends DurableObject {
 
   state() {
     if (!this.isKnown) return null;
-    return { blocked: this.kept.get("blocked") ?? null, ...(this.isCounted && { left: this.credit.left, free: this.free }) };
+    return { blocked: this.kept.get("blocked") ?? null, ...(this.isCounted && { left: this.credit.left, free: this.free, hasPlan: this.credit.hasPlan }) };
   }
 
   /** The next free allowance, if it is time and the relay still has some today. */

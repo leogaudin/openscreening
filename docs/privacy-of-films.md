@@ -36,6 +36,8 @@ relay.
   could.
 - **They see visits.** They handle the internet address of viewers, when they watched and how much. The relay doesn't
   write that down. The company whose computers it runs on may, and so may your storage company.
+- **Whoever takes your payment knows your account.** A shop learns your name and the first part of your links. It doesn't
+  learn which films you show, or to whom.
 - **Links from the same Mac look related.** The first part of the address is the same for every film on that Mac, as long as it uses the same relay.
 
 The key also stays in the Mac's keychain, so that the app can show the link again. A password is not kept anywhere.

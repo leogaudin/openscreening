@@ -87,6 +87,26 @@ extension Cinema {
 
     // MARK: Credit
 
+    func pay(at shop: URL) {
+        NSWorkspace.shared.open(shop)
+        waitForPayment()
+    }
+
+    /// Looks for new credit every few seconds, for half an hour at most.
+    func waitForPayment() {
+        guard let relay, let before = account else { return }
+        payment?.cancel()
+        payment = Task {
+            for _ in 0..<600 {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                guard let new = try? await relay.account(), !Task.isCancelled else { continue }
+                account = new
+                if new.left ?? 0 > before.left ?? 0 { break }
+            }
+            payment = nil
+        }
+    }
+
     func buy(_ product: Product) async throws {
         guard let relay, let apple = try await signIn(to: relay).apple else { return }
         if case .success(let bought) = try await product.purchase(options: [.appAccountToken(apple.token)]) { try await redeem(bought) }

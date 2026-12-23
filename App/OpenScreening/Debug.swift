@@ -52,6 +52,11 @@ enum Debug {
         case "converting": cinema.job = .converting(0.62)
         case "failed": cinema.job = .failed(Storage.Failure(status: 403, code: "AccessDenied").localizedDescription)
         case "storage", "credit", "relay": cinema.sheet = Cinema.Sheet(rawValue: stage)
+        case "paying":
+            cinema.account = try? await cinema.relay?.account()
+            cinema.sheet = .credit
+            cinema.waitForPayment()
+            if defaults.bool(forKey: "debugStay") { await cinema.payment?.value }
         case "done":
             let slug = "the-long-way-home-7fk2mq9x"
             cinema.job = .done(Film(id: UUID(), slug: slug, title: cinema.draft?.title ?? "", kind: .open, duration: 60, bytes: 90_000_000,

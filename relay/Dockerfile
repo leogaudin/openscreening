@@ -5,6 +5,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 
 FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=runtime /get/node_modules/@cloudflare/workerd-linux-*/bin/workerd /usr/local/bin/
 WORKDIR /relay
 COPY relay.capnp ./

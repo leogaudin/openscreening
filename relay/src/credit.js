@@ -31,6 +31,9 @@ export class Credit {
     return [...this.sql.exec("SELECT ref, left FROM credit WHERE left > 0 AND NOT void ORDER BY until IS NULL, until")];
   }
 
+  /** Credit that ends on a date and was not a gift to everybody: a plan. */
+  get hasPlan() { this.#forget(); return [...this.sql.exec("SELECT 1 FROM credit WHERE until IS NOT NULL AND ref <> ? AND NOT void", FREE)].length > 0; }
+
   get left() { return this.#entries().reduce((sum, { left }) => sum + left, 0); }
 
   spend(bytes) {

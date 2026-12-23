@@ -137,6 +137,8 @@ final class Cinema {
 
     // Films shown from this Mac.
     var account: RelayAccount?
+    /// Runs while the user pays in the browser.
+    var payment: Task<Void, Never>?
     var relayState = Relay.State.connecting
     var showing: [Task<Void, Never>] = []
     var watched: [String: Date] = [:]
@@ -377,7 +379,8 @@ final class Cinema {
     private func use(_ new: Relay?, _ account: RelayAccount?) throws {
         if let new, let account { try library.move { new.page($0, of: account) } }
         stopShowing()
-        (relay, self.account, sheet) = (new, account, nil)
+        payment?.cancel()
+        (relay, self.account, sheet, payment) = (new, account, nil, nil)
         reload()
     }
 }

@@ -15,7 +15,7 @@ struct CreditSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(cinema.account?.left.map { $0.credit + " left" } ?? "Credit").font(.system(size: 28, weight: .bold)).tracking(-0.6).contentTransition(.numericText())
+                Text(cinema.account?.left.map { $0 > 0 ? $0.credit + " left" : "No credit left" } ?? "Credit").font(.system(size: 28, weight: .bold)).tracking(-0.6).contentTransition(.numericText())
                 if let why = cinema.account?.blocked {
                     Text("The relay doesn't show films from this Mac any more: \(why)").foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
                 } else if let left = cinema.account?.left {
@@ -25,7 +25,7 @@ struct CreditSheet: View {
             }
             Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing. It can't open private films. What it sends to viewers uses up your credit.\(allowance)")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-            if cinema.account?.apple != nil {
+            if cinema.account?.apple != nil, products?.isEmpty != true || cinema.account?.shop == nil {
                 VStack(spacing: 8) {
                     if let products, !products.isEmpty {
                         ForEach(products) { product in
@@ -44,7 +44,17 @@ struct CreditSheet: View {
                     }
                 }
             }
-            if let shop = cinema.account?.shop { Link(destination: shop) { Label("Get more credit", systemImage: "arrow.up.right") }.buttonStyle(Primary()) }
+            if let account = cinema.account, let shop = account.shop {
+                if let plan = account.plan { offer(plan, of: account, at: shop) } else {
+                    Button { cinema.pay(at: shop) } label: { Label("Get more credit", systemImage: "arrow.up.right") }.buttonStyle(Primary())
+                }
+                if cinema.payment != nil {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Your credit appears here once you have paid in the browser.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
+                    }
+                }
+            }
             if let trouble { Text(trouble).font(.system(size: 13)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Text("No credit needed:").font(.system(size: 12)).foregroundStyle(Palette.quiet)
@@ -56,7 +66,7 @@ struct CreditSheet: View {
             }
         }
         .padding(28).frame(width: 480).background(Palette.wall).foregroundStyle(Palette.ink)
-        .animation(.smooth, value: cinema.account?.left)
+        .animation(.smooth, value: cinema.account?.left).animation(.smooth, value: cinema.payment != nil)
         .task {
             guard let relay = cinema.relay else { return }
             do {
@@ -68,6 +78,22 @@ struct CreditSheet: View {
                 trouble = error.localizedDescription
             }
         }
+    }
+
+    /// Who has the plan can buy a second one once the credit of this month is used up.
+    private func offer(_ plan: RelayAccount.Plan, of account: RelayAccount, at shop: URL) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(plan.gb.formatted()) GB every month").font(.system(size: 15, weight: .semibold))
+                Text(account.hasPlan == true ? "You have this plan." : "\(plan.costs) a month. Cancel any time.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
+            }
+            Spacer()
+            if account.hasPlan == true { Link("Manage", destination: plan.manage).buttonStyle(Secondary()) }
+            if account.hasPlan != true || !account.canShow {
+                Button { cinema.pay(at: shop) } label: { Label(account.hasPlan == true ? "Add another" : "Subscribe", systemImage: "arrow.up.right") }.buttonStyle(Primary())
+            }
+        }
+        .padding([.vertical, .trailing], 12).padding(.leading, 16).background(Palette.panel, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.hairline))
     }
 
     private var allowance: String { cinema.account?.free.map { $0 > 0 ? " You get \($0.formatted()) GB for free every 30 days." : "" } ?? "" }

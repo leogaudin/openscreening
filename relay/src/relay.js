@@ -7,6 +7,7 @@ import { message } from "./messages.js";
 import { isSame, nameOf } from "./names.js";
 import player from "./player.html";
 import * as apple from "./shops/apple.js";
+import * as stripe from "./shops/stripe.js";
 import { Trouble } from "./trouble.js";
 
 export { Account, Till } from "./account.js";
@@ -16,7 +17,7 @@ const PAGE_LIMIT = 16e6, COVER = "cover.jpg", SAFE = { "x-content-type-options":
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
-    try { return await (pathname.startsWith("/v1/") ? serveMac : serveViewer)(request, env, pathname); }
+    try { return await (pathname.startsWith("/v1/") ? serveMac : pathname.startsWith("/shop/") ? serveBuyer : serveViewer)(request, env, pathname); }
     catch (error) {
       const answer = Trouble.answer(error);
       if (pathname.startsWith("/v1/") || pathname.includes(".files/")) return answer;
@@ -33,7 +34,8 @@ const html = (text, { status = 200, headers } = {}) => new Response(text, { stat
 async function serveMac(request, env, path) {
   let found;
   if ((found = /^\/v1\/accounts\/([a-z2-7]{20})(\/credit|\/blocked)?$/.exec(path))) return manage(request, env, found[1], found[2]);
-  if (path === "/v1/shops/apple" && request.method === "POST") return sell(await apple.read(await json(request), env), env);
+  if (path === "/v1/shops/apple" && request.method === "POST") return sell(await apple.read(await json(request), env), env, request.url);
+  if (path === "/v1/shops/stripe" && request.method === "POST") return sell(await stripe.read(await text(request), request.headers.get("stripe-signature"), env), env, request.url);
 
   if (env.OPEN_TO !== "anyone") {
     if (!env.ACCESS_KEY) throw new Trouble(503, "setup");
@@ -45,7 +47,7 @@ async function serveMac(request, env, path) {
   if ((found = /^\/v1\/answer\/([\w-]{36})$/.exec(path)) && ["PUT", "DELETE"].includes(request.method)) return pass("/answer/" + found[1]);
   if (request.method !== "GET") throw new Trouble(404, "path");
   const address = request.headers.get("cf-connecting-ip");
-  if (path === "/v1/account") return Response.json(describe(name, await account.signIn(address), env));
+  if (path === "/v1/account") return Response.json(describe(name, await account.signIn(address), env, request.url));
   if (path === "/v1/line" && request.headers.get("upgrade") === "websocket") {
     await account.signIn(address);
     return pass("/line" + new URL(request.url).search);
@@ -54,11 +56,18 @@ async function serveMac(request, env, path) {
 }
 
 /** What the app hears about its account, and where it can get more credit. */
-const describe = (name, state, env) => ({ name, ...state, shop: env.SHOP?.replace("{account}", name), apple: apple.offer(name, env) });
+function describe(name, state, env, here) {
+  const plan = stripe.offer(env), shop = plan ? new URL("/shop/" + name, here).href : env.SHOP?.replace("{account}", name);
+  return { name, ...state, shop, plan, apple: apple.offer(name, env) };
+}
+
+async function text(request) {
+  if (!(Number(request.headers.get("content-length")) <= 1e6)) throw new Trouble(413, "length");
+  return request.text();
+}
 
 async function json(request) {
-  if (Number(request.headers.get("content-length")) > 1e5) throw new Trouble(413, "length");
-  try { return await request.json(); } catch { throw new Trouble(400, "json"); }
+  try { return JSON.parse(await text(request)); } catch (error) { throw error instanceof Trouble ? error : new Trouble(400, "json"); }
 }
 
 /** For whoever runs this relay, and for shops outside of it: look at an account, add credit, take it back, block. */
@@ -83,10 +92,18 @@ async function manage(request, env, name, what) {
   return Response.json({ name, ...state });
 }
 
-async function sell({ name, ref, bytes, isVoid }, env) {
-  const account = accountOf(env, name), state = isVoid === undefined ? await account.add(ref, bytes, null) : await account.void(ref, isVoid);
+async function sell({ name, ref, bytes, until = null, isVoid }, env, here) {
+  const account = accountOf(env, name), state = isVoid === undefined ? await account.add(ref, bytes, until) : await account.void(ref, isVoid);
   if (!state) throw new Trouble(404, "account");
-  return Response.json(describe(name, state, env));
+  return Response.json(describe(name, state, env, here));
+}
+
+/** Sends the owner of an account to the page where they can pay. The app opens this address. */
+async function serveBuyer(request, env, path) {
+  if (path === "/shop/thanks") return html(message("paid"));
+  const name = /^\/shop\/([a-z2-7]{20})$/.exec(path)?.[1], state = name && (await accountOf(env, name).state());
+  if (!state || state.blocked) throw new Trouble(404, "account");
+  return new Response(null, { status: 303, headers: { ...SAFE, "cache-control": "no-store", location: await stripe.checkout(name, env, new URL("/shop/thanks", request.url).href) } });
 }
 
 // ---- The viewer's side

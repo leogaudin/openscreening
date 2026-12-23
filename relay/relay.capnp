@@ -5,7 +5,8 @@ const config :Workerd.Config = (
   services = [
     (name = "relay", worker = .relay),
     (name = "data", disk = (path = "data", writable = true)),
-    (name = "internet", network = (allow = [])), # The relay never calls anybody.
+    # The relay calls nobody but Stripe, and Stripe only if you sell with it.
+    (name = "internet", network = (allow = ["public"], tlsOptions = (trustBrowserCas = true))),
   ],
   sockets = [(name = "http", address = "*:8080", http = (forwardedProtoHeader = "X-Forwarded-Proto"), service = "relay")],
 );
@@ -20,6 +21,7 @@ const relay :Workerd.Worker = (
     (name = "names.js", esModule = embed "src/names.js"),
     (name = "trouble.js", esModule = embed "src/trouble.js"),
     (name = "shops/apple.js", esModule = embed "src/shops/apple.js"),
+    (name = "shops/stripe.js", esModule = embed "src/shops/stripe.js"),
     (name = "shops/apple-root-g3.pem", text = embed "src/shops/apple-root-g3.pem"),
     (name = "player.html", text = embed "src/player.html"),
   ],
@@ -42,5 +44,9 @@ const relay :Workerd.Worker = (
     (name = "APPLE_BUNDLE", fromEnvironment = "APPLE_BUNDLE"),
     (name = "APPLE_SANDBOX", fromEnvironment = "APPLE_SANDBOX"),
     (name = "APPLE_ROOT", fromEnvironment = "APPLE_ROOT"),
+    (name = "STRIPE_KEY", fromEnvironment = "STRIPE_KEY"),
+    (name = "STRIPE_SECRET", fromEnvironment = "STRIPE_SECRET"),
+    (name = "STRIPE_PLANS", fromEnvironment = "STRIPE_PLANS"),
+    (name = "STRIPE_ADDRESS", fromEnvironment = "STRIPE_ADDRESS"),
   ],
 );

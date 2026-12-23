@@ -13,6 +13,7 @@ import { GB } from "../src/credit.js";
 import { nameOf, nameOfToken, tokenOf } from "../src/names.js";
 import { fakeApple } from "./apple.mjs";
 import { call, mac, read } from "./mac.mjs";
+import { fakeStripe } from "./stripe.mjs";
 
 const here = join(import.meta.dirname, ".."), player = readFileSync(join(here, "src/player.html"), "utf8"), apple = fakeApple(), ends = [];
 after(() => ends.forEach((end) => end()));
@@ -23,7 +24,7 @@ const freePort = () => new Promise((done) => { const server = createServer().lis
 async function start(settings = {}) {
   const folder = mkdtempSync(join(tmpdir(), "relay-")), port = await freePort(), base = "http://127.0.0.1:" + port;
   const env = { OPEN_TO: "anyone", FREE_GB: "5", FREE_GB_A_DAY: "1000", ADMIN_KEY: "boss", APPLE_PRODUCTS: '{"ten":10}', APPLE_BUNDLE: "app", APPLE_ROOT: apple.root.toString(), ...settings };
-  const child = spawn(runtime.default, ["serve", "--experimental", "relay.capnp", `--socket-addr=http=127.0.0.1:${port}`, `--directory-path=data=${folder}`], { cwd: here, env, stdio: ["ignore", "inherit", "inherit"] });
+  const child = spawn(runtime.default, ["serve", "--experimental", "test/relay.capnp", `--socket-addr=http=127.0.0.1:${port}`, `--directory-path=data=${folder}`], { cwd: here, env, stdio: ["ignore", "inherit", "inherit"] });
   ends.push(() => { child.kill("SIGKILL"); rmSync(folder, { recursive: true }); });
   for (let i = 0; i < 400; i++) if (await call(base, "GET", "/").catch(() => new Promise((r) => setTimeout(r, 25)))) break;
   const json = async (method, path, headers, body) => { const res = await call(base, method, path, { headers, body: body && JSON.stringify(body) }); return { status: res.statusCode, ...JSON.parse(await read(res)) }; };
@@ -266,6 +267,83 @@ test("a certificate without Apple's marks is refused even under the right root",
   const plain = fakeApple({ marks: false }), r = await start({ APPLE_ROOT: plain.root.toString() }), p = await r.person();
   const transaction = plain.sign({ bundleId: "app", productId: "ten", transactionId: "1", environment: "Production", appAccountToken: p.apple.token });
   assert.equal((await r.json("POST", "/v1/shops/apple", {}, { transaction })).status, 403);
+});
+
+test("a monthly plan from Stripe", async () => {
+  const stripe = await fakeStripe(), plans = { price_now: { gb: 500, costs: "€4.99" }, price_old: { gb: 100, costs: "€2.99" } };
+  ends.push(stripe.stop);
+  const r = await start({ STRIPE_KEY: "rk_test", STRIPE_SECRET: "whsec", STRIPE_PLANS: JSON.stringify(plans), STRIPE_ADDRESS: stripe.address }), p = await r.person();
+  assert.deepEqual(p.plan, { gb: 500, costs: "€4.99", manage: "https://app.link.com" });
+  assert.deepEqual([p.shop, p.hasPlan], [`${r.base}/shop/${p.name}`, false]);
+
+  // The page where people pay.
+  const door = await r.get("/shop/" + p.name);
+  assert.deepEqual([door.statusCode, door.headers.location], [303, "https://checkout.test/1"]);
+  assert.deepEqual(stripe.seen, [{ path: "/v1/checkout/sessions", key: "Bearer rk_test", mode: "subscription", "line_items[0][price]": "price_now", "line_items[0][quantity]": "1",
+    "managed_payments[enabled]": "true", "subscription_data[metadata][openscreening]": p.name, success_url: r.base + "/shop/thanks" }]);
+  assert.match((await read(await r.get("/shop/thanks"))).toString(), /Thank you/);
+  for (const nobody of ["a".repeat(20), "x"]) assert.equal((await r.get("/shop/" + nobody)).statusCode, 404);
+  assert.equal(stripe.seen.length, 1);
+  stripe.isDown = true;
+  const closed = await r.get("/shop/" + p.name);
+  assert.equal(closed.statusCode, 502);
+  assert.match((await read(closed)).toString(), /You were not charged/);
+  stripe.isDown = false;
+
+  // Every paid month.
+  const post = (body, signature = stripe.sign(body)) => r.json("POST", "/v1/shops/stripe", { "stripe-signature": signature }, body), left = async () => (await p.account()).left / GB;
+  const invoice = (id, end, { price = "price_now", account = p.name, amount = 499 } = {}) => ({
+    id, customer_email: "buyer@example.test", parent: { subscription_details: { subscription: "sub_1", metadata: account ? { openscreening: account } : {} } },
+    lines: { data: [{ amount, quantity: 1, period: { end: Date.now() / 1000 + end * 86400 }, pricing: { price_details: { price } } }] },
+  });
+  const paid = (...args) => ({ type: "invoice.paid", data: { object: invoice(...args) } });
+  for (let i = 0; i < 2; i++) assert.equal((await post(paid("in_1", 30))).left, 505 * GB);
+  assert.equal((await p.account()).hasPlan, true);
+  await post(paid("in_2", 60)); await post(paid("in_3", 60, { price: "price_old" }));
+  assert.equal(await left(), 1105);
+  // A month that ended yesterday still counts: Stripe needs some time to charge for the next one. Four days ago is over.
+  await post(paid("in_4", -1)); await post(paid("in_5", -4));
+  assert.equal(await left(), 1605);
+
+  const good = paid("in_6", 30), bad = "t=1,v1=00";
+  for (const [why, attempt, status] of [
+    ["no signature", () => post(good, ""), 403], ["a wrong one", () => post(good, bad), 403], ["a changed notice", () => post(good, stripe.sign(paid("in_7", 30))), 403],
+    ["another secret", () => post(good, stripe.sign(good, { secret: "other" })), 403], ["an old notice", () => post(good, stripe.sign(good, { age: 600 })), 403],
+    ["another product of the same seller", () => post(paid("in_8", 30, { account: null })), 202], ["an unknown price", () => post(paid("in_9", 30, { price: "price_x" })), 400],
+    ["a free trial", () => post(paid("in_10", 30, { amount: 0 })), 400], ["an unknown account", () => post(paid("in_11", 30, { account: "a".repeat(20) })), 404],
+    ["something else", () => post({ type: "customer.created", data: { object: { id: "cus_1" } } }), 202],
+  ]) assert.equal((await attempt()).status, status, why);
+  assert.equal(await left(), 1605);
+  // While a secret is replaced, Stripe signs with both.
+  assert.equal((await post(good, stripe.sign(good, { secret: "other" }) + "," + stripe.sign(good).split(",")[1])).status, 200);
+  assert.equal(await left(), 2105);
+
+  // Money that goes back.
+  stripe.payments = { pi_6: invoice("in_6", 30), pi_other: invoice("in_77", 30, { account: null }) };
+  const about = (type, object) => post({ type, data: { object } });
+  await about("charge.refunded", { payment_intent: "pi_6", refunded: false });
+  for (const pi of ["pi_other", "pi_unknown", null]) assert.equal((await about("charge.refunded", { payment_intent: pi, refunded: true })).status, 202);
+  assert.equal(await left(), 2105);
+  await about("charge.refunded", { payment_intent: "pi_6", refunded: true });
+  assert.equal(await left(), 1605);
+  await about("charge.dispute.closed", { payment_intent: "pi_6", status: "lost" });
+  assert.equal(await left(), 1605);
+  await about("charge.dispute.closed", { payment_intent: "pi_6", status: "won" });
+  assert.equal(await left(), 2105);
+  stripe.isDown = true;
+  assert.equal((await about("charge.dispute.created", { payment_intent: "pi_6" })).status, 502);
+
+  const kept = readdirSync(r.folder, { recursive: true, withFileTypes: true }).filter((file) => file.isFile()).map((file) => readFileSync(join(file.parentPath, file.name), "latin1")).join("");
+  assert.ok(kept.includes("stripe in_1") && !kept.includes("buyer@example.test"));
+});
+
+test("without counting there is nothing to sell", async () => {
+  const r = await start({ FREE_GB: "", STRIPE_KEY: "rk_test", STRIPE_SECRET: "whsec", STRIPE_PLANS: '{"p":{"gb":1}}' }), p = await r.person();
+  assert.ok(!("plan" in p) && !("shop" in p));
+  assert.equal((await r.get("/shop/" + p.name)).statusCode, 404);
+  const none = await start(), q = await none.person();
+  assert.equal((await none.json("POST", "/v1/shops/stripe", { "stripe-signature": "t=1,v1=00" }, {})).status, 403);
+  assert.ok(!("plan" in q));
 });
 
 test("keeps no trace of films or viewers, and nothing about names nobody uses", async () => {

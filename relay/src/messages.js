@@ -1,8 +1,11 @@
-// What a viewer sees when there is no film to show.
+// What a viewer sees when there is no film to show, and what a buyer sees around the payment.
 const texts = {
   asleep: ["Not showing right now", "This film comes straight from its maker's Mac, and that Mac is offline. The film appears here when the Mac is back.", true],
   busy: ["One moment", "Many people are watching. The film appears here as soon as there is room.", true],
   credit: ["Not showing right now", "Tell the person who sent you the link that the film can't be reached.", false],
+  paid: ["Thank you", "Your credit appears in the app in a few seconds. You can close this page.", false],
+  shop: ["The shop is closed right now", "You were not charged. Try again in a few minutes.", false],
+  account: ["This account is not here", "Open the shop from the app again.", false],
   missing: ["No film here", "The link may be incomplete, or the film was taken offline.", false],
 };
 

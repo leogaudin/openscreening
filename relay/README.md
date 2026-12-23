@@ -53,7 +53,7 @@ Set them with `npx wrangler@4 secret put <name>`, or in the environment of the c
 | `FREE_GB` | Counts what passes. Every account gets this much for free for 30 days, then again. `0` gives nothing away | Nothing is counted, and there is no limit |
 | `FREE_GB_A_DAY` | The most that is given away in a day, to all accounts together | 200 |
 | `ADMIN_KEY` | Opens the commands below | They are off |
-| `SHOP` | Where people get more credit. `{account}` becomes the name of their account | The app shows no shop |
+| `SHOP` | A web page of your own where people get more credit. `{account}` becomes the name of their account | The app shows no shop, unless you sell with Stripe or in the App Store |
 
 ## Credit
 
@@ -73,6 +73,35 @@ curl -H "$key" -X PUT $relay/blocked -d '{"why": "Court order 12/2027"}'        
 An account is the first part of its links. `ref` is the reason for the entry. The same one counts only once, so a shop can
 send it again when it isn't sure.
 
+**A monthly plan, with Stripe.** The app shows the plan and its price, and opens a payment page of
+[Stripe](https://stripe.com). Stripe is the seller ([Managed Payments](https://docs.stripe.com/payments/managed-payments)):
+it takes care of VAT, receipts and refunds, and customers cancel there. The relay adds a month of credit each time Stripe
+says that one was paid, and takes it back after a full refund.
+
+1. Activate [Managed Payments](https://dashboard.stripe.com/settings/managed-payments) in your Stripe account.
+2. Make the plan and its price, and tell Stripe where your relay is. Try it with a test key first:
+
+   ```sh
+   key=sk_test_…; relay=https://relay.example.com; api=https://api.stripe.com/v1
+   curl -u $key: $api/products -d name="500 GB every month" -d tax_code=txcd_10000000           # prints prod_…
+   curl -u $key: $api/prices -d product=prod_… -d currency=eur -d unit_amount=499 \
+     -d "recurring[interval]=month" -d tax_behavior=inclusive                                   # prints price_…
+   curl -u $key: $api/webhook_endpoints -d url=$relay/v1/shops/stripe -d api_version=2026-09-30.endive \
+     -d "enabled_events[]=invoice.paid" -d "enabled_events[]=charge.refunded" \
+     -d "enabled_events[]=charge.dispute.created" -d "enabled_events[]=charge.dispute.closed"   # prints a secret, whsec_…
+   ```
+
+3. Set these, together with `FREE_GB`:
+
+   | Setting | |
+   |---|---|
+   | `STRIPE_KEY` | A [restricted key](https://dashboard.stripe.com/apikeys) that may write Checkout Sessions and read Invoices |
+   | `STRIPE_SECRET` | The secret from the last command |
+   | `STRIPE_PLANS` | `{"price_…": {"gb": 500, "costs": "€4.99"}}`. The first plan is for sale. Keep old ones in the list for people who have them |
+
+Stripe knows who paid, and for which account. Its messages to the relay hold the buyer's name and address too. The relay
+doesn't keep them.
+
 **App Store.** `APPLE_PRODUCTS` is the credit in GB by product, for example `{"org.example.credit.500": 500}`, and
 `APPLE_BUNDLE` is the identifier of the app. The relay checks Apple's signature itself. For refunds, enter
 `https://<relay>/v1/shops/apple` as the server for App Store notifications (version 2). `APPLE_SANDBOX=1` also takes test
@@ -87,6 +116,6 @@ Another shop is one more file in `src/shops`.
 | `src/relay.js` | Reads the address, checks the keys and builds the page |
 | `src/account.js` | One object for each account: the lines of its Macs, waiting viewers, credit. It sleeps while nobody watches |
 | `src/credit.js` | The entries, and the limit on what is given away |
-| `src/shops/` | Turns a purchase into an entry |
+| `src/shops/` | Turns a payment into an entry |
 
 `npm start` runs it on this computer, and `npm test` tests it. Both use Cloudflare's runtime and need no account.
