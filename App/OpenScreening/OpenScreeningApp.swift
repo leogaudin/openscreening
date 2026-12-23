@@ -6,9 +6,16 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(sheetOpens), name: NSWindow.willBeginSheetNotification, object: nil)
     }
 
     @objc private func wake() { cinema?.wake() }
+
+    /// An open sheet normally keeps an app from quitting, and the Mac from shutting down. None of ours holds anything to lose.
+    @objc private func sheetOpens(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
+        Task { window.sheets.forEach { $0.preventsApplicationTerminationWhenModal = false } }
+    }
 
     /// Films shown from this Mac go on without a window: the menu bar has the app then.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { cinema?.isWorking != true && cinema?.shown.isEmpty != false }
