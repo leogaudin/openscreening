@@ -35,7 +35,6 @@ targets:
         CFBundleDisplayName: OpenScreening
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        ITSAppUsesNonExemptEncryption: true
         OpenScreeningRelay: $(RELAY_ADDRESS)
         OpenScreeningShop: $(SHOP)
         OpenScreeningSite: $(SITE_ADDRESS)
