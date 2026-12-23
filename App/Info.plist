@@ -33,5 +33,7 @@
 	<string>$(RELAY_ADDRESS)</string>
 	<key>OpenScreeningShop</key>
 	<string>$(SHOP)</string>
+	<key>OpenScreeningSite</key>
+	<string>$(SITE_ADDRESS)</string>
 </dict>
 </plist>

@@ -56,7 +56,7 @@ swift build -c release --product screening
 ```
 
 `ScreeningKit`, in `Sources`, is the logic. `App` is the Mac app. `web` is the page that viewers see. `relay` is the
-server between a Mac and its viewers.
+server between a Mac and its viewers. `site` is the website.
 
 ## How private is it?
 

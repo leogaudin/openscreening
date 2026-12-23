@@ -1,0 +1,92 @@
+/* A small cinema: warm black walls, paper by day, and marquee yellow for the one thing to press. The same colours as the app. */
+:root {
+  color-scheme: light dark;
+  --wall: light-dark(#f1eee7, #100f0e); --panel: light-dark(#fbf9f5, #1a1917); --line: light-dark(#ddd8cd, #322f2b);
+  --ink: light-dark(#1b1916, #f5f1e8); --quiet: light-dark(#6b6459, #a8a094); --link: light-dark(#7d5800, #ffc83a);
+  --bulb: #ffc83a; --on-bulb: #1b1406; --hall: #0c0b0a;
+}
+* { box-sizing: border-box; min-width: 0 }
+html { scroll-padding-top: 24px; -webkit-text-size-adjust: 100% }
+body { margin: 0; background: var(--wall); color: var(--ink); font: 17px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; overflow-x: clip }
+h1, h2, h3 { margin: 0; line-height: 1.08; letter-spacing: -.025em; text-wrap: balance }
+h1 { font-size: clamp(40px, 7vw, 76px); font-weight: 750 }
+h2 { font-size: clamp(30px, 4vw, 46px); font-weight: 720 }
+h3 { font-size: 20px; letter-spacing: -.012em; line-height: 1.25 }
+p { margin: 0; max-width: 62ch; text-wrap: pretty }
+a { color: var(--link); text-underline-offset: 3px }
+img { display: block; max-width: 100%; height: auto }
+:focus-visible { outline: 3px solid var(--bulb); outline-offset: 3px; border-radius: 6px }
+.band { padding: clamp(56px, 8vw, 112px) max(5vw, 20px) }
+.wide { max-width: 1160px; margin-inline: auto }
+.quiet { color: var(--quiet) }
+.small { font-size: 14px }
+
+.button { display: inline-flex; align-items: center; min-height: 48px; padding: 0 24px; border-radius: 24px; background: var(--bulb); color: var(--on-bulb); font-weight: 650; text-decoration: none }
+.button:hover { filter: brightness(1.07) }
+.button.second { background: none; color: inherit; box-shadow: inset 0 0 0 1.5px currentColor }
+.buttons { display: flex; flex-wrap: wrap; gap: 12px }
+
+/* The hall. It is dark at any time of day. */
+.hall { position: relative; background: radial-gradient(62% 46% at 50% 74%, #4a2c14 0, #21160d 48%, var(--hall) 100%), var(--hall); color: #f5f1e8; text-align: center; overflow: clip }
+.hall .quiet { color: #b9b0a2 }
+.hall nav { display: flex; align-items: center; gap: 6px 26px; padding: 18px max(5vw, 20px); font-size: 15px }
+.hall nav a { color: inherit; text-decoration: none; padding: 10px 0 }
+.hall nav a:hover { text-decoration: underline }
+.hall nav .home { display: flex; align-items: center; gap: 10px; margin-right: auto; font-weight: 650 }
+.hall .words { display: grid; justify-items: center; gap: 20px; padding: clamp(28px, 5vw, 64px) 20px clamp(36px, 4vw, 56px) }
+.hall .words p { font-size: clamp(18px, 2vw, 21px); max-width: 38ch }
+.hall .buttons { justify-content: center; margin-top: 6px }
+.screen { position: relative; width: min(860px, 86vw); margin-inline: auto; border-radius: 6px; overflow: clip; box-shadow: 0 0 0 1px #0008, 0 0 120px 24px #f0a04a4d, 0 30px 90px #000a }
+.screen img { width: 100% }
+.screen span { position: absolute; left: 3.2%; bottom: 7%; text-align: left; font-weight: 700; font-size: clamp(16px, 2.6vw, 28px); letter-spacing: -.02em; text-shadow: 0 1px 14px #000b }
+.screen i { position: absolute; left: 3.2%; right: 3.2%; bottom: 4%; height: 3px; border-radius: 2px; background: linear-gradient(90deg, var(--bulb) 38%, #fff5 38%) }
+.seats { display: block; width: 100%; height: clamp(120px, 17vw, 230px); margin-top: clamp(-34px, -2vw, -12px); position: relative }
+
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px clamp(24px, 4vw, 56px); margin: 28px 0 clamp(36px, 5vw, 60px); padding: 0; list-style: none }
+.steps p { margin-top: 6px }
+.shot { border-radius: 14px; box-shadow: 0 0 0 1px var(--line), 0 24px 60px #0003 }
+
+.way { display: grid; grid-template-columns: minmax(0, 1fr) minmax(40px, .45fr) minmax(0, 1fr) minmax(40px, .45fr) minmax(0, 1fr); align-items: center; margin-top: 44px }
+.way > div:not(.line) { display: grid; justify-items: center; gap: 4px; text-align: center }
+.way svg { width: clamp(64px, 9vw, 104px); height: auto }
+.way p { font-size: 15px; max-width: 24ch }
+.line { height: 0; border-top: 3px dotted var(--link); position: relative; align-self: start; margin-top: clamp(26px, 4vw, 42px) }
+.line::after { content: ""; position: absolute; right: 0; top: -8px; width: 10px; height: 10px; border: solid var(--link); border-width: 3px 3px 0 0; transform: rotate(45deg) }
+
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); gap: clamp(24px, 5vw, 72px); align-items: center }
+.two + .two { margin-top: clamp(48px, 7vw, 96px) }
+.two.turned { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) }
+.two.turned > img { order: -1 }
+.two h2 { font-size: clamp(26px, 3vw, 36px); margin-bottom: 12px }
+.also { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 24px 40px; margin: clamp(48px, 7vw, 88px) 0 0 }
+.also dt { font-weight: 650 } .also dd { margin: 2px 0 0; color: var(--quiet) }
+
+.paper { background: var(--panel); border-block: 1px solid var(--line) }
+.price { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr); margin-top: 36px; border-radius: 18px; overflow: clip; box-shadow: 0 0 0 1px var(--line) }
+.price > div { display: flex; flex-direction: column; gap: 8px; padding: clamp(22px, 3vw, 36px) }
+.price > .plan { background: var(--bulb); color: var(--on-bulb) }
+.price b { font-size: clamp(34px, 4.4vw, 52px); line-height: 1.05; letter-spacing: -.03em }
+.price .plan b { font-size: clamp(42px, 6vw, 72px) }
+.price p { font-size: 16px }
+
+.questions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px clamp(28px, 5vw, 72px); margin-top: 32px }
+.questions p { margin-top: 6px }
+.last { background: var(--hall); color: #f5f1e8; text-align: center }
+.last .wide { display: grid; justify-items: center; gap: 24px }
+footer { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 28px max(5vw, 20px); background: var(--hall); color: #a8a094; font-size: 14px; border-top: 1px solid #ffffff1c }
+footer a { color: inherit; padding: 6px 0 } footer span { margin-right: auto; max-width: 70ch }
+
+.text { max-width: 720px; margin: 0 auto; padding: 24px 20px 80px }
+.text > a:first-child { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: inherit; text-decoration: none; font-weight: 650 }
+.text h1 { font-size: clamp(34px, 6vw, 50px); margin: 32px 0 12px }
+.text h2 { font-size: 22px; margin: 36px 0 8px } .text li { margin-top: 8px } .text ul { padding-left: 22px; margin: 8px 0 0 } .text p + p, .text ul + p { margin-top: 14px }
+mark { background: var(--bulb); color: var(--on-bulb); padding: 0 4px; border-radius: 3px }
+
+@media (max-width: 760px) {
+  .hall nav a:not(.home):not(.get) { display: none }
+  .steps, .two, .two.turned, .questions, .price { grid-template-columns: minmax(0, 1fr) }
+  .two.turned > img { order: 0 }
+  .way { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 12px }
+  .line { width: 0; height: 40px; border-top: 0; border-left: 3px dotted var(--link); margin: 0 }
+  .line::after { right: auto; left: -8px; top: auto; bottom: 0; transform: rotate(135deg) }
+}

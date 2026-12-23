@@ -53,18 +53,21 @@ struct ContentView: View {
 
 struct TopBar: View {
     @Bindable var cinema: Cinema
+    @State private var updates = Updates.standard()
 
     var body: some View {
         HStack(spacing: 14) {
             if cinema.draft != nil, cinema.job == nil {
                 Button { cinema.close() } label: { Label("Films", systemImage: "chevron.left") }.buttonStyle(Secondary())
+            } else if cinema.draft == nil, let newer = updates.newer, let site = updates.site {
+                Link("Get version \(newer)", destination: site).buttonStyle(Secondary())
             }
             Spacer()
             if cinema.relay != nil {
                 Button { cinema.sheet = cinema.ownRelay == nil ? .credit : .relay } label: {
                     HStack(spacing: 8) {
                         if !cinema.shown.isEmpty { light(cinema.relayState.isOnline && cinema.account?.canShow != false) }
-                        Text(!cinema.shown.isEmpty && !cinema.relayState.isOnline ? "Offline" : cinema.account?.left.map { "\($0.credit) left" } ?? cinema.ownRelay?.host() ?? "Relay").monospacedDigit()
+                        Text(!cinema.shown.isEmpty && !cinema.relayState.isOnline ? "Offline" : cinema.account?.left.map { "\($0.credit) left" } ?? cinema.ownRelay?.host() ?? "Credit").monospacedDigit()
                     }
                 }
                 .buttonStyle(Secondary()).disabled(cinema.isWorking)
@@ -81,6 +84,7 @@ struct TopBar: View {
             }
         }
         .padding(.leading, 98).padding(.trailing, 18).frame(height: 52)
+        .task { await updates.watch() }
         .overlay { Text("OpenScreening").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.quiet) }
     }
 

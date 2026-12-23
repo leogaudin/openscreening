@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help ci page check-page project test test-relay relay build
+.PHONY: help ci page check-page project test test-relay relay build dmg site
 
 help:       ## Show the commands
 	@grep -E '^[a-z-]+: .*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 12
@@ -27,3 +27,9 @@ relay:      ## Run a relay on this Mac, at http://localhost:8080
 build: project ## Build the app
 	@cd App && xcodebuild build -project OpenScreening.xcodeproj -scheme OpenScreening -configuration Release \
 	 -destination 'generic/platform=macOS' -derivedDataPath Build CODE_SIGNING_ALLOWED=NO -quiet
+
+dmg:        ## Make the disk image for the website, see scripts/dmg.sh (needs uv)
+	@scripts/dmg.sh $(if $(IDENTITY),"$(IDENTITY)" $(NOTARY))
+
+site:       ## Put a draft of the website together, see site/build.py (needs uv)
+	@uv run --quiet site/build.py --draft

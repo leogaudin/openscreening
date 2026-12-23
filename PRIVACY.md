@@ -22,6 +22,8 @@ There is no sign-up, no analytics, no advertising and no tracking.
 - **The pages** you share load nothing from other sites and set no cookies. If you ask for
   notes, what a viewer writes stays in their browser until they send it to you. If you use your own storage, its provider
   can log visits, under its own terms.
+- **New versions:** the app from our website asks that website once a day which version is the newest. It says nothing about
+  you or your Mac. The App Store version doesn't ask.
 
 OpenScreening is open source (AGPL-3.0): everything stated here can be checked in the code.
 

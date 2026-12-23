@@ -38,6 +38,7 @@ targets:
         ITSAppUsesNonExemptEncryption: true
         OpenScreeningRelay: $(RELAY_ADDRESS)
         OpenScreeningShop: $(SHOP)
+        OpenScreeningSite: $(SITE_ADDRESS)
         LSApplicationCategoryType: public.app-category.video
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -53,8 +54,11 @@ targets:
         # Without an address the app only offers storage. People can set their own: defaults write org.leogaudin.openscreening relay https://…
         RELAY_ADDRESS: ""
         SHOP: web
+        # The website that tells the app about new versions. Without it, the app doesn't ask.
+        SITE_ADDRESS: ""
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         App Store:
           SHOP: apple
+          SITE_ADDRESS: ""

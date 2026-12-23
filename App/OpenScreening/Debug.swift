@@ -11,6 +11,7 @@ import SwiftUI
 ///                   -debugOwnRelay <address> -debugOwnKey <key> to move the films to another relay and back again
 ///                   -debugAccount <key> to change to the account of another Mac
 ///                   -debugShop apple for the version from the App Store
+///                   -debugSite <address> where version.json says which version is the newest
 ///                   -debugStay YES to close the window afterwards and keep running
 ///
 /// Files are read from and written to the app's own temporary folder. Debug builds only.
@@ -25,8 +26,9 @@ enum Debug {
         let secrets = ShortMemory()
         let relay = ProcessInfo.processInfo.environment["RELAY_URL"].flatMap(URL.init(string:))
         let cinema = try Cinema(folder: folder, secrets: secrets, officialRelay: relay, ownRelay: nil, isFromAppStore: UserDefaults.standard.string(forKey: "debugShop") == "apple")
-        if stage != "empty" {
-            let e = ProcessInfo.processInfo.environment
+        let e = ProcessInfo.processInfo.environment
+        // With a relay, most people have no storage.
+        if stage != "empty", relay == nil || e["S3_ENDPOINT"] != nil {
             cinema.form = StorageForm(provider: e["S3_ENDPOINT"] == nil ? .cloudflare : .other, endpoint: e["S3_ENDPOINT"] ?? "https://demo.r2.cloudflarestorage.com",
                                       region: e["S3_REGION"] ?? "auto", bucket: e["S3_BUCKET"] ?? "films", accessKey: e["S3_ACCESS_KEY"] ?? "demo",
                                       publicBase: e["PUBLIC_URL"] ?? "https://films.example.com")

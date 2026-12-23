@@ -1,0 +1,6 @@
+// The website in your Cloudflare account: npx wrangler@4 deploy, in this folder. It has no code, only files.
+{
+  "name": "openscreening-site",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./out", "html_handling": "auto-trailing-slash" }
+}

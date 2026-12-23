@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenScreening: send a film with a link</title>
+<meta name="description" content="A Mac app that turns a film into a link. It plays in any browser, straight from your Mac. No upload, no sign-up.">
+<meta property="og:title" content="Send a film with a link">
+<meta property="og:description" content="It plays in any browser, straight from your Mac.">
+<meta property="og:image" content="%SITE%/pictures/still.webp">
+<link rel="icon" href="pictures/icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hall">
+  <nav aria-label="Main">
+    <a class="home" href="/"><img src="pictures/icon.png" alt="" width="34" height="34">OpenScreening</a>
+    <a href="#how">How it works</a><a href="#price">Price</a><a href="#questions">Questions</a><a class="get" href="#get">Get the app</a>
+  </nav>
+  <div class="words">
+    <h1>Send a film with a link</h1>
+    <p class="quiet">Drop it on the app. Your client watches in the browser, straight from your Mac.</p>
+    <div class="buttons"><a class="button" href="#get">Get it for Mac</a><a class="button second" href="#how">See how it works</a></div>
+  </div>
+  <div class="screen"><img src="pictures/still.webp" alt="A film on a cinema screen: dragons fly over ruins at sunset" width="1600" height="681"><span>Sintel</span><i></i></div>
+  <svg class="seats" viewBox="0 0 1600 230" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+    <defs>
+      <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a5526"/><stop offset=".16" stop-color="#3a2413"/><stop offset="1" stop-color="#150f0a"/></linearGradient>
+      <linearGradient id="near" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b2e16"/><stop offset=".1" stop-color="#1b120b"/><stop offset="1" stop-color="#0c0b0a"/></linearGradient>
+      <pattern id="far-row" width="100" height="120" patternUnits="userSpaceOnUse" x="0" y="50"><path d="M6 120V22Q6 0 28 0H72Q94 0 94 22V120Z" fill="url(#rim)"/></pattern>
+      <pattern id="near-row" width="160" height="160" patternUnits="userSpaceOnUse" x="80" y="104"><path d="M8 160V34Q8 0 42 0H118Q152 0 152 34V160Z" fill="url(#near)"/></pattern>
+    </defs>
+    <g fill="#0f0a07"><path d="M625 62V44a25 28 0 1 1 50 0V62z"/><path d="M724 62V38a26 29 0 1 1 52 0V62z"/><path d="M1026 62V46a24 27 0 1 1 48 0V62z"/></g>
+    <rect y="50" width="1600" height="120" fill="url(#far-row)"/>
+    <rect y="104" width="1600" height="126" fill="url(#near-row)"/>
+  </svg>
+</header>
+
+<main>
+<section class="band" id="how"><div class="wide">
+  <h2>Three steps</h2>
+  <ol class="steps">
+    <li><h3>Drop your film</h3><p class="quiet">Any video your Mac can open, up to 4K, wide or vertical, with HDR.</p></li>
+    <li><h3>Choose who can watch</h3><p class="quiet">Only people with the link, only people with a password, or anyone.</p></li>
+    <li><h3>Send the link</h3><p class="quiet">It opens on phones, tablets and computers. Your client installs nothing.</p></li>
+  </ol>
+  <img class="shot" src="pictures/compose.webp" alt="The app with a film, its title, and the choice of who can watch" width="1680" height="1110">
+</div></section>
+
+<section class="band paper"><div class="wide">
+  <h2>The film stays on your Mac</h2>
+  <p style="margin-top:14px">The app locks it with a key that only your viewers get. Our relay passes the locked film on. It can't open private films, and it keeps nothing.</p>
+  <div class="way">
+    <div><svg viewBox="0 0 80 60" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><rect x="15" y="7" width="50" height="35" rx="4"/><path d="M6 47h68l-4 6H10z"/><path d="M35 17v15l13-7.5z" fill="currentColor" stroke="none"/></svg><h3>Your Mac</h3><p class="quiet">Locks the film and sends it while somebody watches</p></div>
+    <div class="line"></div>
+    <div><svg viewBox="0 0 80 60" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="40" cy="30" r="24"/><path d="M27 24h24l-6-6M53 36H29l6 6"/></svg><h3>Our relay</h3><p class="quiet">Passes locked pieces on, and forgets them</p></div>
+    <div class="line"></div>
+    <div><svg viewBox="0 0 80 60" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="6" width="62" height="48" rx="5"/><path d="M9 17h62"/><path d="M34 26v19l16-9.5z" fill="currentColor" stroke="none"/></svg><h3>Your client</h3><p class="quiet">Has the key in the link, and just presses play</p></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wide">
+  <div class="two"><div><h2>Get notes on a cut</h2><p class="quiet">Your client pauses and writes what should change. They send you the text, you paste it into the app, and it becomes markers for DaVinci Resolve or a spreadsheet.</p></div>
+    <img class="shot" src="pictures/notes.webp" alt="A film's page with two notes at different moments" width="1200" height="750"></div>
+  <div class="two turned"><div><h2>Hand over the final files</h2><p class="quiet">Add the film in full quality, subtitles or anything else to the same page. Your client downloads them there.</p></div>
+    <img class="shot" src="pictures/downloads.webp" alt="A film's page with two files to download" width="1280" height="713"></div>
+  <dl class="also">
+    <div><dt>Nothing but your film</dt><dd>No logo, no suggestions, no tracking.</dd></div>
+    <div><dt>Captions</dt><dd>Add an SRT or VTT file.</dd></div>
+    <div><dt>On your own site</dt><dd>Paste one line to embed the film.</dd></div>
+    <div><dt>Open source</dt><dd>Anyone can check how films are locked.</dd></div>
+  </dl>
+</div></section>
+
+<section class="band paper" id="price"><div class="wide">
+  <h2>Pay only if many people watch</h2>
+  <div class="price">
+    <div><h3>Free</h3><b>5 GB</b><p>every 30 days. That is about 8 viewings of a 10-minute film in full 1080p.</p></div>
+    <div class="plan"><h3>Monthly plan</h3><b>€4.99</b><p>a month for 500 GB. That is about 800 viewings of a 10-minute film. Cancel any time.</p></div>
+    <div><h3>Your own way</h3><b>€0</b><p>No limit, if you connect your own storage (S3, R2, B2) or run your own relay. For people who like to set things up.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="questions"><div class="wide">
+  <h2>Questions</h2>
+  <div class="questions">
+    <div><h3>Does my Mac have to stay on?</h3><p class="quiet">Yes, it has to be awake while people watch. When it sleeps, viewers see that the film is not showing right now. It appears by itself when the Mac is back. For a film that must always be online, connect your own storage.</p></div>
+    <div><h3>How many people can watch at once?</h3><p class="quiet">That depends on your internet line. In full 1080p, one viewer needs up to 8 Mbit/s of your upload speed. With less, the picture gets a little softer and goes on.</p></div>
+    <div><h3>Can somebody copy my film?</h3><p class="quiet">Whoever can watch it can also record their screen. The link and the password keep strangers out, but they are no copy protection.</p></div>
+    <div><h3>What if my credit runs out?</h3><p class="quiet">Viewers see that the film is not showing right now. It comes back with new credit, under the same link.</p></div>
+    <div><h3>What does the relay know about my films?</h3><p class="quiet">Not the title, and not what is in them. The only exception is a film that you open to anyone, because then everybody has the key. <a href="privacy">Privacy</a></p></div>
+    <div><h3>Can I use it on two Macs?</h3><p class="quiet">Yes. Copy the key of your account from one Mac to the other, and both use the same credit.</p></div>
+  </div>
+</div></section>
+
+<section class="band last" id="get"><div class="wide">
+  <h2>Show your film today</h2>
+  <div class="buttons" style="justify-content:center"><a class="button" href="OpenScreening.dmg">Download for Mac</a><a class="button second" href="%APP_STORE%">Mac App Store</a></div>
+  <p class="small" style="color:#a8a094">For Macs with Apple silicon and macOS 15 or later.</p>
+</div></section>
+</main>
+
+<footer><span>The pictures show Tears of Steel and Sintel, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</span><a href="terms">Terms</a><a href="privacy">Privacy</a></footer>
+</body>
+</html>
