@@ -25,6 +25,6 @@ Be decent to other people in issues and pull requests.
 
 ## Contributor License Agreement
 
-Contributions are published under [AGPL-3.0-only](LICENSE) (`web`: [MIT](web/LICENSE)), and also need the
-[CLA](CLA.md): you keep your copyright, and the maintainer may additionally distribute your code under other terms. That
-is what lets the app ship on the App Store, whose terms the AGPL does not allow.
+Contributions are published under [AGPL-3.0-only](LICENSE), and also need the [CLA](CLA.md): you keep your copyright,
+and the maintainer may additionally distribute your code under other terms. That is what lets the app ship on the App
+Store, whose terms the AGPL does not allow.

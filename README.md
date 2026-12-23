@@ -59,9 +59,8 @@ or is locked with the password. [What that protects, and what it doesn't](docs/p
 
 ## Licence
 
-[AGPL-3.0-only](LICENSE), except `web`, which is [MIT](web/LICENSE) so that the pages you make are yours without
-conditions. Other people's work is listed in [NOTICE](NOTICE). The name and icon are not part of the licence: see
-[TRADEMARK.md](TRADEMARK.md).
+[AGPL-3.0-only](LICENSE), the player inside each page included. Your films, texts and pictures stay yours. Other people's
+work is listed in [NOTICE](NOTICE). The name and icon are not part of the licence: see [TRADEMARK.md](TRADEMARK.md).
 
 The pictures show *Tears of Steel* and *Sintel*, © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
