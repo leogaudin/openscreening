@@ -5,6 +5,11 @@ options:
   bundleIdPrefix: org.leogaudin
   deploymentTarget:
     macOS: "15.0"
+# "Release" is the copy from the website. The App Store gets its own, because only Apple's shop is allowed there.
+configs:
+  Debug: debug
+  Release: release
+  App Store: release
 settings:
   base:
     MARKETING_VERSION: 0.1.0
@@ -32,6 +37,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: true
         OpenScreeningRelay: $(RELAY_ADDRESS)
+        OpenScreeningShop: $(SHOP)
         LSApplicationCategoryType: public.app-category.video
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
@@ -46,5 +52,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.leogaudin.openscreening
         # Without an address the app only offers storage. People can set their own: defaults write org.leogaudin.openscreening relay https://…
         RELAY_ADDRESS: ""
+        SHOP: web
         ENABLE_HARDENED_RUNTIME: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      configs:
+        App Store:
+          SHOP: apple

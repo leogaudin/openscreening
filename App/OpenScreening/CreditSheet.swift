@@ -5,12 +5,30 @@ import SwiftUI
 /// What is left of the credit, and how to get more.
 struct CreditSheet: View {
     @Bindable var cinema: Cinema
-    @State private var products: [Product]?
+    @State private var product: Product?
+    @State private var isLoading = true
     @State private var isBuying = false
     @State private var trouble: String?
+    @State private var elsewhere: Cinema.BoughtElsewhere?
 
     /// Ten minutes in full 1080p.
     private static let viewing = 0.6e9
+    private static let subscriptions = URL(string: "https://apps.apple.com/account/subscriptions")!
+
+    /// The plan as this copy of the app sells it: Apple only allows its own shop in apps from the App Store, and only there.
+    private struct Offer {
+        var gb: Double, price: String, buy: () -> Void
+    }
+
+    private var offer: Offer? {
+        guard let account = cinema.account else { return nil }
+        if cinema.isFromAppStore {
+            guard let product, let gb = account.apple?.products[product.id] else { return nil }
+            return Offer(gb: gb, price: product.displayPrice) { attempt { try await cinema.buy(product) } }
+        }
+        guard let plan = account.plan, let shop = account.shop else { return nil }
+        return Offer(gb: plan.gb, price: plan.costs) { cinema.pay(at: shop) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -25,85 +43,125 @@ struct CreditSheet: View {
             }
             Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing. It can't open private films. What it sends to viewers uses up your credit.\(allowance)")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-            if cinema.account?.apple != nil, products?.isEmpty != true || cinema.account?.shop == nil {
-                VStack(spacing: 8) {
-                    if let products, !products.isEmpty {
-                        ForEach(products) { product in
-                            HStack {
-                                Text(product.displayName).font(.system(size: 15, weight: .semibold))
-                                Spacer()
-                                Button(product.displayPrice) { buy(product) }.buttonStyle(Primary()).disabled(isBuying)
-                            }
-                            .padding(.leading, 16).padding(8).background(Palette.panel, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.hairline))
-                        }
-                    } else if products == nil {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10)
-                    } else {
-                        Text("Credit can't be bought right now.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-            if let account = cinema.account, let shop = account.shop {
-                if let plan = account.plan { offer(plan, of: account, at: shop) } else {
-                    Button { cinema.pay(at: shop) } label: { Label("Get more credit", systemImage: "arrow.up.right") }.buttonStyle(Primary())
-                }
-                if cinema.payment != nil {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Your credit appears here once you have paid in the browser.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
-                    }
+            if let account = cinema.account { shop(account) }
+            if cinema.payment != nil {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Your credit appears here once you have paid in the browser.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
                 }
             }
             if let trouble { Text(trouble).font(.system(size: 13)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
-            HStack {
-                Text("No credit needed:").font(.system(size: 12)).foregroundStyle(Palette.quiet)
-                Button("Connect storage") { cinema.sheet = .storage }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.bulbText)
-                Text("or").font(.system(size: 12)).foregroundStyle(Palette.quiet)
-                Button("Use your own relay") { cinema.sheet = .relay }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.bulbText)
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("No credit needed:").foregroundStyle(Palette.quiet)
+                        link("Connect storage") { cinema.sheet = .storage }
+                        Text("or").foregroundStyle(Palette.quiet)
+                        link("Use your own relay") { cinema.sheet = .relay }
+                    }
+                    if cinema.isFromAppStore, cinema.account?.apple != nil {
+                        HStack {
+                            Text("Bought before?").foregroundStyle(Palette.quiet)
+                            link("Restore purchases") { attempt { try await cinema.restorePurchases() } }.disabled(isBuying)
+                        }
+                    }
+                    HStack {
+                        Text("More than one Mac?").foregroundStyle(Palette.quiet)
+                        link("Share this account") { cinema.sheet = .account }
+                    }
+                }
+                .font(.system(size: 12))
                 Spacer()
                 Button("Done") { cinema.sheet = nil }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)
             }
         }
         .padding(28).frame(width: 480).background(Palette.wall).foregroundStyle(Palette.ink)
-        .animation(.smooth, value: cinema.account?.left).animation(.smooth, value: cinema.payment != nil)
+        .alert("Your plan is on another Mac", isPresented: Binding { elsewhere != nil } set: { if !$0 { elsewhere = nil } }, presenting: elsewhere) { bought in
+            Button("Move it here") { attempt { try await cinema.takeOver(bought) } }
+            Button("Use it on both") { cinema.sheet = .account }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("If you still have that Mac, both can use the plan: copy the key there. If you move the plan, that Mac keeps only its free credit.")
+        }
+        .animation(.smooth, value: cinema.account).animation(.smooth, value: cinema.payment != nil)
         .task {
             guard let relay = cinema.relay else { return }
             do {
                 let account = try await relay.account()
                 cinema.account = account
-                products = try await Product.products(for: Array((account.apple?.products ?? [:]).keys)).sorted { $0.price < $1.price }
-            } catch {
-                products = products ?? []
-                trouble = error.localizedDescription
-            }
+                if cinema.isFromAppStore { product = try await Product.products(for: Array((account.apple?.products ?? [:]).keys)).first { $0.type == .autoRenewable } }
+            } catch { trouble = error.localizedDescription }
+            isLoading = false
         }
     }
 
-    /// Who has the plan can buy a second one once the credit of this month is used up.
-    private func offer(_ plan: RelayAccount.Plan, of account: RelayAccount, at shop: URL) -> some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(plan.gb.formatted()) GB every month").font(.system(size: 15, weight: .semibold))
-                Text(account.hasPlan == true ? "You have this plan." : "\(plan.costs) a month. Cancel any time.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
+    @ViewBuilder private func shop(_ account: RelayAccount) -> some View {
+        if account.seller != nil || offer != nil {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(offer.map { "\($0.gb.formatted()) GB every month" } ?? "Monthly plan").font(.system(size: 15, weight: .semibold))
+                    Text(note(account)).font(.system(size: 13)).foregroundStyle(Palette.quiet)
+                }
+                Spacer()
+                if let page = manage(account) { Link("Manage", destination: page).buttonStyle(Secondary()) }
+                // The App Store sells the same plan only once. On the web, a second one helps when this month is used up.
+                if let offer, account.seller == nil || (!cinema.isFromAppStore && !account.canShow) {
+                    Button(action: offer.buy) { Label(account.seller == nil ? "Subscribe" : "Add another", systemImage: cinema.isFromAppStore ? "" : "arrow.up.right").labelStyle(Arrow(isShown: !cinema.isFromAppStore)) }
+                        .buttonStyle(Primary()).disabled(isBuying)
+                }
             }
-            Spacer()
-            if account.hasPlan == true { Link("Manage", destination: plan.manage).buttonStyle(Secondary()) }
-            if account.hasPlan != true || !account.canShow {
-                Button { cinema.pay(at: shop) } label: { Label(account.hasPlan == true ? "Add another" : "Subscribe", systemImage: "arrow.up.right") }.buttonStyle(Primary())
-            }
+            .padding([.vertical, .trailing], 12).padding(.leading, 16).background(Palette.panel, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.hairline))
+        } else if !cinema.isFromAppStore, let page = account.shop {
+            Button { cinema.pay(at: page) } label: { Label("Get more credit", systemImage: "arrow.up.right") }.buttonStyle(Primary())
+        } else if cinema.isFromAppStore, isLoading {
+            ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10)
+        } else if cinema.isFromAppStore, account.apple != nil {
+            Text("Credit can't be bought right now.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
         }
-        .padding([.vertical, .trailing], 12).padding(.leading, 16).background(Palette.panel, in: .rect(cornerRadius: 14)).overlay(RoundedRectangle(cornerRadius: 14).stroke(Palette.hairline))
+    }
+
+    private func note(_ account: RelayAccount) -> String {
+        switch (account.seller, cinema.isFromAppStore) {
+        case (nil, _): "\(offer?.price ?? "") a month. Cancel any time."
+        case ("apple", false): "You have this plan from the App Store."
+        case ("stripe", true): "You have this plan from our website."
+        default: "You have this plan."
+        }
+    }
+
+    /// Whoever sold the plan also changes the card and cancels it.
+    private func manage(_ account: RelayAccount) -> URL? {
+        switch account.seller {
+        case "apple": Self.subscriptions
+        case "stripe" where !cinema.isFromAppStore: account.plan?.manage
+        default: nil
+        }
+    }
+
+    private func link(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action).buttonStyle(.plain).fontWeight(.semibold).foregroundStyle(Palette.bulbText)
     }
 
     private var allowance: String { cinema.account?.free.map { $0 > 0 ? " You get \($0.formatted()) GB for free every 30 days." : "" } ?? "" }
 
-    private func buy(_ product: Product) {
+    private func attempt(_ work: @escaping () async throws -> Void) {
         isBuying = true
         trouble = nil
         Task {
-            do { try await cinema.buy(product) } catch { trouble = error.localizedDescription }
+            do { try await work() } catch let bought as Cinema.BoughtElsewhere { elsewhere = bought } catch { trouble = error.localizedDescription }
             isBuying = false
+        }
+    }
+}
+
+/// Only a button that opens the browser has an arrow.
+private struct Arrow: LabelStyle {
+    var isShown: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            if isShown { configuration.icon }
+            configuration.title
         }
     }
 }

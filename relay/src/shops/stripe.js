@@ -2,13 +2,11 @@
 // Every paid month arrives here as a signed notice, and becomes credit that ends with the month. Who paid is in those notices
 // too. We don't keep it.
 import { createHmac } from "node:crypto";
-import { GB } from "../credit.js";
+import { GB, GRACE } from "../credit.js";
 import { isSame } from "../names.js";
 import { Trouble } from "../trouble.js";
 
-const VERSION = "2026-09-30.endive", MANAGE = "https://app.link.com", DAY = 864e5;
-/** Stripe charges for a new month an hour or more after it began, and tries again if a card fails. Films go on meanwhile. */
-const GRACE = 3 * DAY;
+const VERSION = "2026-09-30.endive", MANAGE = "https://app.link.com";
 /** Older notices could be copies that somebody sends again. Seconds. */
 const FRESH = 300;
 

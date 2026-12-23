@@ -1,7 +1,7 @@
 // Credit bought in the App Store. Apple signs every purchase, and says which account it is for.
 // https://developer.apple.com/documentation/appstoreserverapi/jwstransaction
 import { X509Certificate, verify } from "node:crypto";
-import { GB } from "../credit.js";
+import { GB, GRACE } from "../credit.js";
 import { nameOfToken, tokenOf } from "../names.js";
 import { Trouble } from "../trouble.js";
 import root from "./apple-root-g3.pem";
@@ -28,14 +28,17 @@ function open(message, env, now = Date.now()) {
   throw new Trouble(403, "signature");
 }
 
-/** Reads a purchase from the app (`transaction`), or a notice from Apple (`signedPayload`), where only refunds matter. */
+/** What a notice from Apple means here: a new purchase or a new month (undefined), or money that went back and returned. */
+const MEANS = { SUBSCRIBED: undefined, DID_RENEW: undefined, ONE_TIME_CHARGE: undefined, REFUND: true, REFUND_REVERSED: false };
+
+/** Reads a purchase from the app (`transaction`), or a notice from Apple (`signedPayload`). A month of a plan ends, other credit stays. */
 export function read({ transaction, signedPayload }, env) {
-  const products = JSON.parse(env.APPLE_PRODUCTS || "{}"), notice = signedPayload && open(signedPayload, env), refund = { REFUND: true, REFUND_REVERSED: false }[notice?.notificationType];
-  if (notice && refund === undefined) throw new Trouble(202, "ignored");
+  const products = JSON.parse(env.APPLE_PRODUCTS || "{}"), notice = signedPayload && open(signedPayload, env), isVoid = MEANS[notice?.notificationType];
+  if (notice && !(notice.notificationType in MEANS)) throw new Trouble(202, "ignored");
   const it = open(notice ? notice.data.signedTransactionInfo : transaction, env), name = nameOfToken(it.appAccountToken), credit = products[it.productId];
   if (it.bundleId !== env.APPLE_BUNDLE || !(it.environment === "Production" || (env.APPLE_SANDBOX && ["Sandbox", "Xcode"].includes(it.environment)))) throw new Trouble(403, "app");
   if (!name) throw new Trouble(403, "account");
   if (!credit) throw new Trouble(400, "product");
-  if (!notice && it.revocationDate) throw new Trouble(409, "refunded");
-  return { name, ref: "apple " + it.transactionId, bytes: credit * GB * (it.quantity ?? 1), isVoid: refund };
+  if (isVoid === undefined && it.revocationDate) throw new Trouble(409, "refunded");
+  return { name, ref: `apple ${it.originalTransactionId ?? it.transactionId} ${it.transactionId}`, bytes: credit * GB * (it.quantity ?? 1), until: it.expiresDate && it.expiresDate + GRACE, isVoid };
 }

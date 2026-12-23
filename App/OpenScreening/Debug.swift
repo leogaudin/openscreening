@@ -5,10 +5,12 @@ import SwiftUI
 
 /// Opens the app in a given state and takes a picture of its window:
 ///
-///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience|downloads|credit|relay
+///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience|downloads|credit|relay|account
 ///                   -debugFilm <file> -debugFilms <folder> -debugSnapshot <name> -debugSize 1120x740 -appearance dark|light
 ///                   -debugStart YES to really convert and show, with the storage from the S3_ variables or the relay from RELAY_URL
 ///                   -debugOwnRelay <address> -debugOwnKey <key> to move the films to another relay and back again
+///                   -debugAccount <key> to change to the account of another Mac
+///                   -debugShop apple for the version from the App Store
 ///                   -debugStay YES to close the window afterwards and keep running
 ///
 /// Files are read from and written to the app's own temporary folder. Debug builds only.
@@ -22,7 +24,7 @@ enum Debug {
         let folder = temporary.appending(path: "debug-library-\(UUID().uuidString)")
         let secrets = ShortMemory()
         let relay = ProcessInfo.processInfo.environment["RELAY_URL"].flatMap(URL.init(string:))
-        let cinema = try Cinema(folder: folder, secrets: secrets, officialRelay: relay, ownRelay: nil)
+        let cinema = try Cinema(folder: folder, secrets: secrets, officialRelay: relay, ownRelay: nil, isFromAppStore: UserDefaults.standard.string(forKey: "debugShop") == "apple")
         if stage != "empty" {
             let e = ProcessInfo.processInfo.environment
             cinema.form = StorageForm(provider: e["S3_ENDPOINT"] == nil ? .cloudflare : .other, endpoint: e["S3_ENDPOINT"] ?? "https://demo.r2.cloudflarestorage.com",
@@ -51,7 +53,7 @@ enum Debug {
         case "password": cinema.draft?.kind = .password
         case "converting": cinema.job = .converting(0.62)
         case "failed": cinema.job = .failed(Storage.Failure(status: 403, code: "AccessDenied").localizedDescription)
-        case "storage", "credit", "relay": cinema.sheet = Cinema.Sheet(rawValue: stage)
+        case "storage", "credit", "relay", "account": cinema.sheet = Cinema.Sheet(rawValue: stage)
         case "paying":
             cinema.account = try? await cinema.relay?.account()
             cinema.sheet = .credit
@@ -79,6 +81,7 @@ enum Debug {
             }
         }
         if let own = defaults.string(forKey: "debugOwnRelay") { await changeRelay(of: cinema, to: own, key: defaults.string(forKey: "debugOwnKey") ?? "") }
+        if let key = defaults.string(forKey: "debugAccount") { await changeAccount(of: cinema, to: key) }
         guard let name = defaults.string(forKey: "debugSnapshot") else { return }
         try? await Task.sleep(for: .milliseconds(1800))
         if let film = cinema.films.first, ["notes", "audience", "downloads"].contains(stage) {
@@ -106,7 +109,8 @@ enum Debug {
         } else {
             snapshot(name, of: NSApp.windows.first { $0.isVisible })
         }
-        NSApp.terminate(nil)
+        // Without the question that people get while their films are showing.
+        exit(0)
     }
 
     /// Goes from the credit sheet to the relay sheet, tries a wrong key, moves to the other relay and comes back.
@@ -135,6 +139,19 @@ enum Debug {
             try? await Task.sleep(for: .milliseconds(800))
             note("back, \(cinema.relayState)")
         } catch { note("FAILED \(error)") }
+        try? steps.joined(separator: "\n").write(to: temporary.appending(path: "debug-result.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// Tries a broken key, then the account of another Mac.
+    private static func changeAccount(of cinema: Cinema, to key: String) async {
+        var steps: [String] = []
+        func note(_ step: String) { steps.append("\(step): \(cinema.account?.name ?? "-") \(cinema.account?.left ?? -1) \(cinema.accountKey == key) \(cinema.relayState) " + cinema.shown.map { cinema.library.link($0).absoluteString }.joined(separator: " ")) }
+        try? await Task.sleep(for: .milliseconds(1500))
+        note("before")
+        do { try await cinema.useAccount(key: String(key.dropLast())) } catch { note("broken key, \(error.localizedDescription)") }
+        do { try await cinema.useAccount(key: key + "\n") } catch { note("FAILED \(error)") }
+        try? await Task.sleep(for: .milliseconds(1500))
+        note("after, \(cinema.sheet == nil ? "sheet closed" : "SHEET OPEN")")
         try? steps.joined(separator: "\n").write(to: temporary.appending(path: "debug-result.txt"), atomically: true, encoding: .utf8)
     }
 

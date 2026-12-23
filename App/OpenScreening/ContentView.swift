@@ -41,6 +41,7 @@ struct ContentView: View {
             case .storage: StorageSheet(cinema: cinema)
             case .credit: CreditSheet(cinema: cinema)
             case .relay: RelaySheet(cinema: cinema)
+            case .account: AccountSheet(cinema: cinema)
             }
         }
         .alert(cinema.message ?? "", isPresented: Binding(get: { cinema.message != nil }, set: { if !$0 { cinema.message = nil } })) {}

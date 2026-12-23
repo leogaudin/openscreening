@@ -263,6 +263,74 @@ test("purchases from Apple add credit once, and refunds take it back", async () 
   assert.equal((await p.account()).left, 15 * GB);
 });
 
+test("a monthly plan from Apple", async () => {
+  const p = await shared.person(), day = 864e5, left = async () => (await p.account()).left / GB;
+  const month = (transactionId, end, more) => ({ bundleId: "app", productId: "ten", transactionId, originalTransactionId: "100", environment: "Production", appAccountToken: p.apple.token, quantity: 1, type: "Auto-Renewable Subscription", expiresDate: Date.now() + end * day, ...more });
+  const notice = (notificationType, body) => shared.json("POST", "/v1/shops/apple", {}, { signedPayload: apple.sign({ notificationType, data: { signedTransactionInfo: apple.sign(body) } }) });
+  // The app and Apple both report the first month. It counts once.
+  assert.equal((await shared.json("POST", "/v1/shops/apple", {}, { transaction: apple.sign(month("100", 30)) })).seller, "apple");
+  await notice("SUBSCRIBED", month("100", 30));
+  assert.equal(await left(), 15);
+  // Renewals come from Apple alone, while the app is closed.
+  await notice("DID_RENEW", month("101", 60)); await notice("DID_RENEW", month("101", 60));
+  assert.equal(await left(), 25);
+  await notice("DID_CHANGE_RENEWAL_STATUS", month("102", 90)); await notice("EXPIRED", month("99", -1));
+  assert.equal(await left(), 25);
+  await notice("REFUND", month("101", 60, { revocationDate: 1 }));
+  assert.equal(await left(), 15);
+  await notice("REFUND_REVERSED", month("101", 60));
+  assert.equal(await left(), 25);
+  // A month that is over: three days later its credit ends.
+  await notice("DID_RENEW", month("97", -2)); await notice("DID_RENEW", month("98", -4));
+  assert.equal(await left(), 35);
+});
+
+test("a plan from Apple moves to another account, once", async () => {
+  const [old, next, third] = await Promise.all([shared.person(), shared.person(), shared.person()]), day = 864e5, left = async (p) => (await p.account()).left / GB;
+  const month = (transactionId, end, more) => apple.sign({ bundleId: "app", productId: "ten", transactionId, originalTransactionId: "200", environment: "Production", appAccountToken: old.apple.token, expiresDate: Date.now() + end * day, ...more });
+  const notice = (notificationType, transaction) => shared.json("POST", "/v1/shops/apple", {}, { signedPayload: apple.sign({ notificationType, data: { signedTransactionInfo: transaction } }) });
+  const buy = (transaction) => shared.json("POST", "/v1/shops/apple", {}, { transaction }), restore = (p, transaction) => shared.json("POST", "/v1/account/purchase", p.signed, { transaction });
+  const first = month("200", 30);
+  await buy(first);
+  // Without its free credit, the old Mac shows a film on the plan. Only the rest of the plan moves.
+  await shared.manage("DELETE", old.name + "/credit?ref=free");
+  const body = randomBytes(3_000_000);
+  await old.mac((film, file) => (file === "1080.bin" ? body : undefined));
+  await read(await shared.get(`/${old.name}/${FILM}.files/1080.bin`));
+  const moved = await restore(next, first);
+  assert.deepEqual([moved.name, moved.seller], [next.name, "apple"]);
+  assert.deepEqual([moved.left / GB, await left(old), (await old.account()).seller], [14.997, 0, null]);
+  // The same receipt again, from anywhere: nothing new, and the app hears whose it is.
+  assert.equal((await buy(first)).name, next.name);
+  await notice("SUBSCRIBED", first); await restore(next, first);
+  const all = async () => Math.round(((await left(old)) + (await left(next)) + (await left(third))) * 1e3) / 1e3;
+  assert.equal(await all(), 19.997);
+  // Renewals follow, although Apple still names the first account.
+  await notice("DID_RENEW", month("201", 60)); await notice("DID_RENEW", month("201", 60));
+  assert.deepEqual([await left(next), await all()], [24.997, 29.997]);
+  // Many moves at the same time make no credit.
+  await Promise.all(Array.from({ length: 30 }, (_, i) => restore([old, next, third][i % 3], first)));
+  assert.equal(await all(), 29.997);
+  await restore(third, first);
+  assert.equal((await third.account()).seller, "apple");
+  assert.equal((await old.account()).seller ?? (await next.account()).seller, null);
+  // A refund finds the plan where it is now.
+  await restore(next, first);
+  await notice("REFUND", month("201", 60, { revocationDate: 1 }));
+  assert.equal(await all(), 19.997);
+  await notice("REFUND_REVERSED", month("201", 60));
+  assert.equal(await all(), 29.997);
+  // And back home.
+  assert.equal((await restore(old, first)).seller, "apple");
+  assert.equal((await next.account()).seller, null);
+  // Not with somebody else's word for it, not for a blocked account, and not away from one.
+  assert.equal((await restore(next, fakeApple().sign({}))).status, 403);
+  assert.equal((await shared.json("POST", "/v1/account/purchase", {}, { transaction: first })).status, 401);
+  await shared.manage("PUT", old.name + "/blocked", { why: "test" });
+  assert.equal((await restore(next, first)).status, 403);
+  assert.equal((await next.account()).seller, null);
+});
+
 test("a certificate without Apple's marks is refused even under the right root", async () => {
   const plain = fakeApple({ marks: false }), r = await start({ APPLE_ROOT: plain.root.toString() }), p = await r.person();
   const transaction = plain.sign({ bundleId: "app", productId: "ten", transactionId: "1", environment: "Production", appAccountToken: p.apple.token });
@@ -274,7 +342,7 @@ test("a monthly plan from Stripe", async () => {
   ends.push(stripe.stop);
   const r = await start({ STRIPE_KEY: "rk_test", STRIPE_SECRET: "whsec", STRIPE_PLANS: JSON.stringify(plans), STRIPE_ADDRESS: stripe.address }), p = await r.person();
   assert.deepEqual(p.plan, { gb: 500, costs: "€4.99", manage: "https://app.link.com" });
-  assert.deepEqual([p.shop, p.hasPlan], [`${r.base}/shop/${p.name}`, false]);
+  assert.deepEqual([p.shop, p.seller], [`${r.base}/shop/${p.name}`, null]);
 
   // The page where people pay.
   const door = await r.get("/shop/" + p.name);
@@ -298,7 +366,7 @@ test("a monthly plan from Stripe", async () => {
   });
   const paid = (...args) => ({ type: "invoice.paid", data: { object: invoice(...args) } });
   for (let i = 0; i < 2; i++) assert.equal((await post(paid("in_1", 30))).left, 505 * GB);
-  assert.equal((await p.account()).hasPlan, true);
+  assert.equal((await p.account()).seller, "stripe");
   await post(paid("in_2", 60)); await post(paid("in_3", 60, { price: "price_old" }));
   assert.equal(await left(), 1105);
   // A month that ended yesterday still counts: Stripe needs some time to charge for the next one. Four days ago is over.

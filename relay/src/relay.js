@@ -2,7 +2,8 @@
 //
 // A Mac keeps a WebSocket open (`/v1/line`). When a browser wants something, the relay sends a question there, the Mac answers
 // with a request of its own (`PUT /v1/answer/<id>`), and its body goes straight to the browser.
-import { GB } from "./credit.js";
+import { waitUntil } from "cloudflare:workers";
+import { GB, planOf } from "./credit.js";
 import { message } from "./messages.js";
 import { isSame, nameOf } from "./names.js";
 import player from "./player.html";
@@ -34,8 +35,8 @@ const html = (text, { status = 200, headers } = {}) => new Response(text, { stat
 async function serveMac(request, env, path) {
   let found;
   if ((found = /^\/v1\/accounts\/([a-z2-7]{20})(\/credit|\/blocked)?$/.exec(path))) return manage(request, env, found[1], found[2]);
-  if (path === "/v1/shops/apple" && request.method === "POST") return sell(await apple.read(await json(request), env), env, request.url);
-  if (path === "/v1/shops/stripe" && request.method === "POST") return sell(await stripe.read(await text(request), request.headers.get("stripe-signature"), env), env, request.url);
+  if (path === "/v1/shops/apple" && request.method === "POST") return Response.json(await sell(await apple.read(await json(request), env), env, request.url));
+  if (path === "/v1/shops/stripe" && request.method === "POST") return Response.json(await sell(await stripe.read(await text(request), request.headers.get("stripe-signature"), env), env, request.url));
 
   if (env.OPEN_TO !== "anyone") {
     if (!env.ACCESS_KEY) throw new Trouble(503, "setup");
@@ -45,8 +46,15 @@ async function serveMac(request, env, path) {
   if (!secret) throw new Trouble(401, "secret");
   const name = nameOf(secret), account = accountOf(env, name), pass = (to) => account.fetch(new Request("https://account" + to, request));
   if ((found = /^\/v1\/answer\/([\w-]{36})$/.exec(path)) && ["PUT", "DELETE"].includes(request.method)) return pass("/answer/" + found[1]);
-  if (request.method !== "GET") throw new Trouble(404, "path");
   const address = request.headers.get("cf-connecting-ip");
+  if (path === "/v1/account/purchase" && request.method === "POST") {
+    // Apple's signature shows who bought it. This is how a plan comes back after its Mac is lost.
+    const bought = apple.read({ transaction: (await json(request)).transaction }, env), mine = await account.signIn(address), sold = await sell(bought, env, request.url);
+    if (mine.blocked || sold.blocked) throw new Trouble(403, "blocked");
+    await move(bought, name, env);
+    return Response.json(describe(name, await account.state(), env, request.url));
+  }
+  if (request.method !== "GET") throw new Trouble(404, "path");
   if (path === "/v1/account") return Response.json(describe(name, await account.signIn(address), env, request.url));
   if (path === "/v1/line" && request.headers.get("upgrade") === "websocket") {
     await account.signIn(address);
@@ -95,7 +103,22 @@ async function manage(request, env, name, what) {
 async function sell({ name, ref, bytes, until = null, isVoid }, env, here) {
   const account = accountOf(env, name), state = isVoid === undefined ? await account.add(ref, bytes, until) : await account.void(ref, isVoid);
   if (!state) throw new Trouble(404, "account");
-  return Response.json(describe(name, state, env, here));
+  const owner = await move({ name, ref }, undefined, env);
+  return describe(owner, owner === name ? state : await accountOf(env, owner).state(), env, here);
+}
+
+/** Brings a plan, and what is left of it, to the account `to`, or to where it has moved before. Returns the name of its owner. */
+function move({ name, ref }, to, env) {
+  const plan = planOf(ref), work = (async () => {
+    const taken = await accountOf(env, name).take(plan, to), { from, entries } = taken;
+    if (!(to = taken.to)) return name;
+    if (from && from !== to) entries.push(...(await accountOf(env, from).take(plan, to)).entries);
+    await accountOf(env, to).receive(plan, entries);
+    return to;
+  })();
+  // Whoever asked may hang up halfway: the credit still has to arrive.
+  waitUntil(work);
+  return work;
 }
 
 /** Sends the owner of an account to the page where they can pay. The app opens this address. */

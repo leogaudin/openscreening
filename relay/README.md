@@ -71,7 +71,7 @@ curl -H "$key" -X PUT $relay/blocked -d '{"why": "Court order 12/2027"}'        
 ```
 
 An account is the first part of its links. `ref` is the reason for the entry. The same one counts only once, so a shop can
-send it again when it isn't sure.
+send it again when it isn't sure. If the entry has a date, the app shows a plan, and the first word of `ref` as its seller.
 
 **A monthly plan, with Stripe.** The app shows the plan and its price, and opens a payment page of
 [Stripe](https://stripe.com). Stripe is the seller ([Managed Payments](https://docs.stripe.com/payments/managed-payments)):
@@ -100,12 +100,14 @@ says that one was paid, and takes it back after a full refund.
    | `STRIPE_PLANS` | `{"price_…": {"gb": 500, "costs": "€4.99"}}`. The first plan is for sale. Keep old ones in the list for people who have them |
 
 Stripe knows who paid, and for which account. Its messages to the relay hold the buyer's name and address too. The relay
-doesn't keep them.
+doesn't keep them. When somebody has lost their Mac and their key, put the new account in the subscription's metadata
+(`openscreening`): the next months go there.
 
-**App Store.** `APPLE_PRODUCTS` is the credit in GB by product, for example `{"org.example.credit.500": 500}`, and
-`APPLE_BUNDLE` is the identifier of the app. The relay checks Apple's signature itself. For refunds, enter
-`https://<relay>/v1/shops/apple` as the server for App Store notifications (version 2). `APPLE_SANDBOX=1` also takes test
-purchases.
+**App Store.** `APPLE_PRODUCTS` is the credit in GB by product, for example `{"org.example.plan.500": 500}`, and
+`APPLE_BUNDLE` is the identifier of the app. A subscription gives credit for each month, other purchases give it for good.
+The relay checks Apple's signature itself. Enter `https://<relay>/v1/shops/apple` as the server for App Store
+notifications (version 2): Apple reports renewals and refunds there. When somebody restores a purchase on a new Mac, what is
+left of it moves to the account there, and renewals follow. `APPLE_SANDBOX=1` also takes test purchases.
 
 Another shop is one more file in `src/shops`.
 

@@ -31,5 +31,7 @@
 	</dict>
 	<key>OpenScreeningRelay</key>
 	<string>$(RELAY_ADDRESS)</string>
+	<key>OpenScreeningShop</key>
+	<string>$(SHOP)</string>
 </dict>
 </plist>

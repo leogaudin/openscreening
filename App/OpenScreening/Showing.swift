@@ -8,12 +8,15 @@ import StoreKit
 extension Cinema {
     /// The secret is this Mac's account at a relay: whoever has it has the credit. Every relay gets one of its own.
     static func relay(at address: URL, key: String?, in secrets: any Secrets) throws -> Relay {
-        let name = "relay " + (address.host() ?? "")
+        let name = account(at: address)
         if let kept = secrets.load(name) { return Relay(address: address, secret: String(decoding: kept, as: UTF8.self), key: key) }
         let new = Relay.newSecret()
         try secrets.save(Data(new.utf8), for: name)
         return Relay(address: address, secret: new, key: key)
     }
+
+    /// Where the secret for a relay is kept.
+    static func account(at address: URL) -> String { "relay " + (address.host() ?? "") }
 
     static func ownRelayKey(in secrets: any Secrets) -> String? { secrets.load("relay key").map { String(decoding: $0, as: UTF8.self) } }
     var ownRelayKey: String? { Self.ownRelayKey(in: secrets) }
@@ -115,12 +118,27 @@ extension Cinema {
     /// A purchase is only finished once the relay has added its credit, so none gets lost on the way.
     private func redeem(_ bought: VerificationResult<Transaction>) async throws {
         guard ownRelay == nil, let relay, case .verified(let transaction) = bought else { return }
-        if transaction.revocationDate == nil { account = try await relay.buy(bought.jwsRepresentation) }
+        var paid: RelayAccount?
+        if transaction.revocationDate == nil { paid = try await relay.buy(bought.jwsRepresentation) }
         await transaction.finish()
+        guard let paid else { return }
+        guard try await signIn(to: relay).name == paid.name else { throw BoughtElsewhere(transaction: bought.jwsRepresentation) }
+        account = paid
+    }
+
+    /// The same Apple Account bought it on another Mac, for the account there.
+    struct BoughtElsewhere: Error { var transaction: String }
+
+    func takeOver(_ bought: BoughtElsewhere) async throws { account = try await relay?.takeOver(bought.transaction) }
+
+    func restorePurchases() async throws {
+        try await AppStore.sync()
+        for await bought in Transaction.currentEntitlements { try await redeem(bought) }
     }
 
     /// Purchases that were interrupted, or approved later by a parent.
     func redeemOpenPurchases() async {
+        guard isFromAppStore else { return }
         for await bought in Transaction.unfinished { try? await redeem(bought) }
         for await bought in Transaction.updates { try? await redeem(bought) }
     }

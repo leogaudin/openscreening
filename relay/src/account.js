@@ -36,8 +36,11 @@ export class Account extends DurableObject {
 
   state() {
     if (!this.isKnown) return null;
-    return { blocked: this.kept.get("blocked") ?? null, ...(this.isCounted && { left: this.credit.left, free: this.free, hasPlan: this.credit.hasPlan }) };
+    return { blocked: this.kept.get("blocked") ?? null, ...(this.isCounted && { left: this.credit.left, free: this.free, seller: this.#seller }) };
   }
+
+  /** The first word of a plan says who sold it. */
+  get #seller() { return this.credit.plans.find((plan) => !this.#newOwner(plan))?.split(" ")[0] ?? null; }
 
   /** The next free allowance, if it is time and the relay still has some today. */
   #renew(address) {
@@ -50,6 +53,23 @@ export class Account extends DurableObject {
 
   add(ref, bytes, until) { if (this.isKnown) this.credit.add(ref, bytes, until); return this.state(); }
   void(ref, isVoid) { if (this.isKnown) this.credit.void(ref, isVoid); return this.state(); }
+
+  /** A plan can move to another account. The one that bought it always knows where it is, because shops only know that one. */
+  #newOwner(plan) { return this.kept.get("moved " + plan) ?? null; }
+
+  /** Hands a plan over to `to`, or to where it has moved before. Without either it stays, and `to` is null. */
+  take(plan, to) {
+    const from = this.#newOwner(plan);
+    if (!(to ??= from)) return { from, to, entries: [] };
+    this.kept.put("moved " + plan, to);
+    return { from, to, entries: this.isKnown ? this.credit.take(plan) : [] };
+  }
+
+  receive(plan, entries) {
+    this.kept.delete("moved " + plan);
+    this.credit.receive(entries);
+  }
+
   block(why) { if (this.isKnown) this.kept.put("blocked", why); return this.state(); }
 
   async fetch(request) {

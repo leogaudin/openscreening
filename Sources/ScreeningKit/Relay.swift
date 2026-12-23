@@ -28,8 +28,8 @@ public struct RelayAccount: Codable, Sendable, Equatable {
     /// Where to get more credit, if this relay has a shop. With a plan, this page sells it.
     public var shop: URL?
     public var plan: Plan?
-    /// Whether this month of a plan is paid.
-    public var hasPlan: Bool?
+    /// Who sold the plan that this account has now: "stripe", "apple", or another shop of the relay.
+    public var seller: String?
     /// Nil when this relay sells nothing in the App Store.
     public var apple: Apple?
 
@@ -50,6 +50,7 @@ public final class Relay: Sendable {
             case "setup": "This relay has no key yet. Set ACCESS_KEY there first."
             case "signature", "app", "product", "account": "The relay did not accept this purchase."
             case "refunded": "This purchase was refunded."
+            case "blocked": "The relay has blocked this account."
             case "": "There is no relay at this address (\(status))."
             default: "The relay answered with an error (\(status), \(code))."
             }
@@ -77,6 +78,7 @@ public final class Relay: Sendable {
     deinit { session.invalidateAndCancel() }
 
     public static func newSecret() -> String { Vault.random(32).base64URL }
+    public static func isSecret(_ text: String) -> Bool { text.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil }
 
     public func page(_ slug: String, of account: RelayAccount) -> URL { address.appending(path: account.name).appending(path: slug) }
 
@@ -87,6 +89,11 @@ public final class Relay: Sendable {
     /// Adds credit for a purchase that Apple signed. Sending it twice is safe.
     public func buy(_ transaction: String) async throws -> RelayAccount {
         try await ask("POST", "v1/shops/apple", body: JSONEncoder().encode(["transaction": transaction]))
+    }
+
+    /// Moves a purchase, with what is left of it, from the account that has it to this one.
+    public func takeOver(_ transaction: String) async throws -> RelayAccount {
+        try await ask("POST", "v1/account/purchase", body: JSONEncoder().encode(["transaction": transaction]))
     }
 
     private func ask(_ method: String, _ path: String, body: Data? = nil) async throws -> RelayAccount {

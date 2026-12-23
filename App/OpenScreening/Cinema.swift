@@ -123,6 +123,7 @@ final class Cinema {
     /// The relay that comes with the app, and the one the user runs. Without either, films need a storage.
     let officialRelay: URL?
     private(set) var ownRelay: URL?
+    let isFromAppStore: Bool
     private(set) var relay: Relay?
     private(set) var films: [Film] = []
     var draft: Draft?
@@ -144,12 +145,12 @@ final class Cinema {
     var watched: [String: Date] = [:]
 
     enum Sheet: String, Identifiable {
-        case storage, credit, relay
+        case storage, credit, relay, account
         var id: Self { self }
     }
 
-    init(folder: URL, secrets: any Secrets, officialRelay: URL?, ownRelay: URL?) throws {
-        (self.secrets, self.officialRelay, self.ownRelay) = (secrets, officialRelay, ownRelay)
+    init(folder: URL, secrets: any Secrets, officialRelay: URL?, ownRelay: URL?, isFromAppStore: Bool) throws {
+        (self.secrets, self.officialRelay, self.ownRelay, self.isFromAppStore) = (secrets, officialRelay, ownRelay, isFromAppStore)
         relay = if let ownRelay { try Self.relay(at: ownRelay, key: Self.ownRelayKey(in: secrets), in: secrets) } else { try officialRelay.map { try Self.relay(at: $0, key: nil, in: secrets) } }
         library = try Library(folder: folder, secrets: secrets)
         films = library.films
@@ -311,6 +312,13 @@ final class Cinema {
         NSPasteboard.general.setString(library.link(film).absoluteString, forType: .string)
     }
 
+    /// Clipboard managers leave this out of their history.
+    func copySecret(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        NSPasteboard.general.setString("", forType: .init("org.nspasteboard.ConcealedType"))
+    }
+
     func embedCode(_ film: Film) -> String {
         "<iframe src=\"\(library.link(film).absoluteString)\" style=\"width:100%;aspect-ratio:16/9;border:0\" allow=\"fullscreen; picture-in-picture\" allowfullscreen></iframe>"
     }
@@ -374,6 +382,22 @@ final class Cinema {
         ownRelay = nil
         UserDefaults.standard.removeObject(forKey: "relay")
         secrets.remove("relay key")
+    }
+
+    struct BadKey: LocalizedError {
+        var errorDescription: String? { "This is not a complete key. It has 43 letters and digits." }
+    }
+
+    /// Opens this Mac's account. Another Mac that has it uses the same credit.
+    var accountKey: String? { relay.flatMap { secrets.load(Self.account(at: $0.address)) }.map { String(decoding: $0, as: UTF8.self) } }
+
+    /// Uses the account of another Mac. Nothing changes when the relay can't be reached.
+    func useAccount(key text: String) async throws {
+        let secret = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let relay, Relay.isSecret(secret) else { throw BadKey() }
+        let new = Relay(address: relay.address, secret: secret, key: ownRelay == nil ? nil : ownRelayKey), account = try await new.account()
+        try secrets.save(Data(secret.utf8), for: Self.account(at: relay.address))
+        try use(new, account)
     }
 
     private func use(_ new: Relay?, _ account: RelayAccount?) throws {

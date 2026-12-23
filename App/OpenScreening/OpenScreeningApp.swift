@@ -91,6 +91,7 @@ extension Cinema {
         clearLeftovers()
         return try Cinema(folder: .applicationSupportDirectory.appending(path: "Library"), secrets: Keychain(service: "org.leogaudin.openscreening"),
                           officialRelay: (Bundle.main.object(forInfoDictionaryKey: "OpenScreeningRelay") as? String).flatMap(URL.init(string:)),
-                          ownRelay: UserDefaults.standard.string(forKey: "relay").flatMap(URL.init(string:)))
+                          ownRelay: UserDefaults.standard.string(forKey: "relay").flatMap(URL.init(string:)),
+                          isFromAppStore: Bundle.main.object(forInfoDictionaryKey: "OpenScreeningShop") as? String == "apple")
     }
 }
