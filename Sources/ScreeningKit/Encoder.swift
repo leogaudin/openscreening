@@ -162,11 +162,10 @@ public struct Encoder: Sendable {
         guard reader.startReading() else { throw EncodeError.failed(reader.error?.localizedDescription ?? "") }
         for o in outputs { try o.start() }
 
-        let length = info.duration
-        let source = Source(reader: reader, video: video, audio: audio)
+        let source = Source(reader: reader, video: video, audio: audio, length: try await asset.load(.duration), frame: composition.frameDuration)
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                try await source.pump(.video, to: outputs) { progress(min(1, $0 / max(length, 0.001))) }
+                try await source.pump(.video, to: outputs) { progress(min(1, $0 / max(info.duration, 0.001))) }
             }
             if audio != nil {
                 group.addTask { try await source.pump(.audio, to: outputs) { _ in } }
@@ -180,20 +179,24 @@ public struct Encoder: Sendable {
     }
 }
 
-/// Hands each decoded frame to every output, waiting until all of them have room.
+/// Hands each decoded frame to every output, waiting until all of them have room. Picture and sound both go on until the film
+/// is over, with the last picture or with silence: a browser stops where one of them ends, and never finishes the film.
 private final class Source: @unchecked Sendable {
     enum Kind { case video, audio }
     let reader: AVAssetReader
     let video: AVAssetReaderOutput
     let audio: AVAssetReaderOutput?
+    let length: CMTime
+    let frame: CMTime
 
-    init(reader: AVAssetReader, video: AVAssetReaderOutput, audio: AVAssetReaderOutput?) {
-        (self.reader, self.video, self.audio) = (reader, video, audio)
+    init(reader: AVAssetReader, video: AVAssetReaderOutput, audio: AVAssetReaderOutput?, length: CMTime, frame: CMTime) {
+        (self.reader, self.video, self.audio, self.length, self.frame) = (reader, video, audio, length, frame)
     }
 
     func pump(_ kind: Kind, to outputs: [Output], at: @escaping (Double) -> Void) async throws {
         let from = kind == .video ? video : audio!
-        while let sample = from.copyNextSampleBuffer() {
+        var last: CMSampleBuffer?
+        while let sample = try from.copyNextSampleBuffer() ?? filler(kind, after: last) {
             try Task.checkCancellation()
             for o in outputs {
                 let input = kind == .video ? o.video : o.audio!
@@ -206,8 +209,27 @@ private final class Source: @unchecked Sendable {
                 }
             }
             at(sample.presentationTimeStamp.seconds)
+            last = sample
         }
         for o in outputs { (kind == .video ? o.video : o.audio!).markAsFinished() }
+    }
+
+    /// What comes after the end of a track that is shorter than the film.
+    private func filler(_ kind: Kind, after last: CMSampleBuffer?) throws -> CMSampleBuffer? {
+        guard reader.status != .failed else { return nil }
+        if kind == .video {
+            guard let last else { return nil }
+            let next = last.presentationTimeStamp + frame
+            guard next + CMTimeMultiplyByRatio(frame, multiplier: 1, divisor: 2) < length else { return nil }
+            return try CMSampleBuffer(copying: last, withNewTiming: [CMSampleTimingInfo(duration: frame, presentationTimeStamp: next, decodeTimeStamp: .invalid)])
+        }
+        let start = last.map { $0.presentationTimeStamp + $0.duration } ?? .zero
+        let count = min(48_000, Int(((length - start).seconds * 48_000).rounded(.up)))
+        guard count > 0 else { return nil }
+        let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 2, interleaved: true)!
+        let silence = try CMBlockBuffer(length: count * 4)
+        try silence.fillDataBytes(with: 0)
+        return try CMSampleBuffer(dataBuffer: silence, formatDescription: format.formatDescription, numSamples: count, presentationTimeStamp: start, packetDescriptions: [])
     }
 }
 
@@ -278,8 +300,8 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
             header = data
             return
         }
-        let reports = segmentReport?.trackReports ?? []
-        let duration = (reports.first { $0.mediaType == .video } ?? reports.first)?.duration.seconds ?? 0
+        // Encoded sound can be a few milliseconds longer than the film. A piece with nothing else would stop the player.
+        guard let duration = segmentReport?.trackReports.first(where: { $0.mediaType == .video })?.duration.seconds, duration > 0 else { return }
         do {
             let sealed = try seal(data, index, pieces.count)
             try handle.write(contentsOf: sealed)
@@ -297,12 +319,11 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         guard writer.status == .completed, !pieces.isEmpty, !header.isEmpty else {
             throw EncodeError.failed(writer.error?.localizedDescription ?? "No video came out.")
         }
-        let media = pieces.filter { $0.duration > 0 }
-        let total = media.reduce(0) { $0 + $1.duration }
+        let total = pieces.reduce(0) { $0 + $1.duration }
         return Rendition(
             file: file.lastPathComponent, width: size.0, height: size.1,
             codecs: Self.codecs(header, audio: audio != nil),
-            peak: media.map { Int(Double($0.length * 8) / $0.duration) }.max() ?? 0,
+            peak: pieces.map { Int(Double($0.length * 8) / $0.duration) }.max() ?? 0,
             average: total > 0 ? Int(Double(offset * 8) / total) : 0,
             header: header, pieces: pieces)
     }

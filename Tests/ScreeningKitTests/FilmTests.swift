@@ -4,7 +4,7 @@ import Testing
 @testable import ScreeningKit
 
 /// Makes a small film with moving stripes, and a tone when `sound` is on.
-func clip(seconds: Double, width: Int = 640, height: Int = 360, sound: Bool = true) async throws -> URL {
+func clip(seconds: Double, width: Int = 640, height: Int = 360, sound: Bool = true, tones: Range<Int>? = nil) async throws -> URL {
     let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
     let writer = try AVAssetWriter(url: url, fileType: .mov)
     let video = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
@@ -26,7 +26,7 @@ func clip(seconds: Double, width: Int = 640, height: Int = 360, sound: Bool = tr
     }()
     async let tones: Void = {
         guard sound else { return }
-        for second in 0..<Int(seconds) {
+        for second in tones ?? 0..<Int(seconds) {
             while !tone.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
             tone.append(try note(at: second))
         }
@@ -101,6 +101,27 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         odd.details.title = "100 %FILM% <b>"
         let page = String(decoding: try Studio.page(odd, access: .open).html, as: UTF8.self)
         #expect(page.contains("<title>100 %FILM% &lt;b&gt;</title>"))
+    }
+
+    /// Browsers stop where either of them ends: a last piece without sound never played, and the film never counted as finished.
+    @Test(arguments: [(9, 0..<7), (5, 0..<8), (9, 3..<9), (8, 0..<8), (8, 0..<4), (4, 0..<8)]) func everyPieceHasPictureAndSound(seconds: Int, tones: Range<Int>) async throws {
+        let source = try await clip(seconds: Double(seconds), tones: tones), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
+        let ready = try await Studio().prepare(source, title: "Odd sound", into: folder), r = ready.details.renditions[0]
+        let stored = try Data(contentsOf: folder.appending(path: r.file))
+        var film = r.header
+        for (i, p) in r.pieces.enumerated() {
+            let piece = try ready.vault.openPiece(stored[p.offset..<(p.offset + p.length)], rendition: 0, piece: i)
+            #expect(piece.ranges(of: Data("traf".utf8)).count == 2, "piece \(i) of \(r.pieces.count), \(p.duration) s")
+            film += piece
+        }
+        let back = folder.appending(path: "back.mp4")
+        try film.write(to: back)
+        let asset = AVURLAsset(url: back)
+        for kind in [AVMediaType.video, .audio] {
+            let range = try await #require(asset.loadTracks(withMediaType: kind).first).load(.timeRange)
+            #expect(range.start.seconds < 0.05 && abs(range.end.seconds - Double(max(seconds, tones.upperBound))) < 0.05)
+        }
     }
 
     @Test func aSilentFilmWorks() async throws {
