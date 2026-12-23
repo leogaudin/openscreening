@@ -23,7 +23,7 @@ struct CreditSheet: View {
                         .foregroundStyle(account.balance > 0 ? Palette.quiet : Palette.bad)
                 }
             }
-            Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing, and it can't open them. What it sends to viewers uses up your credit. Credit never expires.")
+            Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing. It can't open private films. What it sends to viewers uses up your credit. Credit never expires.")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
                 if let products, !products.isEmpty {

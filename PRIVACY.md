@@ -6,7 +6,7 @@ There is no sign-up, no analytics, no advertising and no tracking.
 
 - **Your films** are converted and encrypted on your Mac. From there they go to your viewers through the relay, or to
   the storage you connect, whichever you choose for each film.
-- **The relay** passes locked films on. It never gets a key, and keeps no film, no film's name, no viewer's address and
+- **The relay** passes locked films on. It gets no key, except of a film that you open to anyone. It keeps no film, no film's name, no viewer's address and
   no list of visits. While it runs, it counts in memory how much each internet address loads, to stop abuse, and forgets that
   every day.
 - **Your credit** at the relay belongs to a random name that your Mac made up. The relay keeps this name, the balance,

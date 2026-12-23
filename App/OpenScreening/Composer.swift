@@ -48,7 +48,6 @@ struct Composer: View {
                             Text(current.place == .mac ? "Nothing to set up. Viewers can watch while this Mac is awake." : "Always online, in your own bucket.")
                                 .font(.system(size: 12)).foregroundStyle(Palette.quiet)
                         }
-                        .onChange(of: current.place) { if current.place == .mac, current.kind == .open { cinema.draft?.kind = .link } }
                     }
                     Audience(kind: draft.kind, password: draft.password, place: current.place)
                     captions(current)

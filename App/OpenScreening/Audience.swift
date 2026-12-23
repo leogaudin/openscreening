@@ -12,8 +12,7 @@ struct Audience: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Who can watch").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
-            // The key of an open film would pass the relay, which must not be able to open anything.
-            ForEach(Film.Kind.allCases.filter { place == .storage || $0 != .open }, id: \.self) { option in
+            ForEach(Film.Kind.allCases, id: \.self) { option in
                 let isOn = kind == option
                 Button { kind = option } label: {
                     HStack(spacing: 12) {

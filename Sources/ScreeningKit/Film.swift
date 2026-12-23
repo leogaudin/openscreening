@@ -61,6 +61,8 @@ struct Envelope: Codable {
     var files: String
     var details: Data
     var key: Data?
+    /// Only next to an open key: the relay writes them into the page for previews and search.
+    var title: String?, note: String?
     var lock: Lock?
 }
 
@@ -71,7 +73,8 @@ public struct Prepared: Sendable {
     public var vault: Vault
     public var details: Details
 
-    var coverKey: String { slug + ".files/cover.jpg" }
+    static let cover = "cover.jpg"
+    var coverKey: String { "\(slug).files/\(Self.cover)" }
     public var bytes: Int { details.renditions.reduce(0) { $0 + ($1.pieces.last.map { $0.offset + $0.length } ?? 0) } }
 }
 
@@ -116,7 +119,7 @@ public struct Studio: Sendable {
     static func sealed(_ film: Prepared, door: Door) throws -> Data {
         var envelope = Envelope(files: film.slug + ".files", details: try film.vault.sealDetails(JSONEncoder().encode(film.details)))
         switch door {
-        case .open: envelope.key = film.vault.master
+        case .open: (envelope.key, envelope.title, envelope.note) = (film.vault.master, film.details.title, film.details.note)
         case .link: break
         case .lock(let lock): envelope.lock = lock
         }

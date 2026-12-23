@@ -12,7 +12,7 @@ import { open } from "./apple.mjs";
 import { DAY, GB, Trouble } from "./ledger.mjs";
 import { message } from "./pages.mjs";
 
-const PAGE_LIMIT = 16e6, BOOK_EVERY = 16e6, QUESTIONS_AT_ONCE = 48;
+const PAGE_LIMIT = 16e6, BOOK_EVERY = 16e6, QUESTIONS_AT_ONCE = 48, COVER = "cover.jpg";
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
 
 /** The public name of a Mac, made from its secret. It is part of every link, so nobody can take the address of somebody else's film. */
@@ -155,19 +155,28 @@ export function createRelay({ ledger, player, products = {}, bundle, root, takes
     }).then(() => res.film);
     let sealed;
     try { sealed = JSON.parse(text); } catch { throw new Trouble(502, "film"); }
-    // The page is always our own: a Mac can only fill in locked data. A film with an open key does not belong here.
-    const { v, details, lock } = sealed;
-    if (sealed.key || typeof details !== "string") throw new Trouble(502, "film");
-    const data = JSON.stringify({ v, files: film + ".files", details, lock }).replaceAll("<", "\\u003c");
-    const head = `<title>Private screening</title>\n<meta name="robots" content="noindex">`;
-    await send(req, res, 200, player.replace(/%(HEAD|FILM)%/g, (_, mark) => (mark === "HEAD" ? head : data)));
+    // The page is always our own: a Mac can only fill in data. The key is there only if anyone may watch.
+    const { v, details, lock, key } = sealed;
+    if (typeof details !== "string" || (key !== undefined && !/^[A-Za-z0-9+/]{43}=$/.test(key))) throw new Trouble(502, "film");
+    const data = JSON.stringify({ v, files: film + ".files", details, lock, key }).replaceAll("<", "\\u003c");
+    const head = headOf(sealed, `${isBehindProxy ? "https" : "http"}://${req.headers.host}/${name}/${film}.files/${COVER}`);
+    await send(req, res, 200, player.replace(/%(HEAD|FILM)%/g, (_, mark) => (mark === "HEAD" ? head : data)), key && { "x-robots-tag": "all" });
+  }
+
+  /** Only a film that anyone can watch shows its title and cover to search engines and chat apps. */
+  function headOf({ key, title, note }, cover) {
+    if (!key) return `<title>Private screening</title>\n<meta name="robots" content="noindex">`;
+    const text = (value) => String(value ?? "").slice(0, 300).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const about = { "og:title": text(title), "og:type": "video.other", "og:description": text(note), "og:image": text(cover) };
+    return [`<title>${text(title)}</title>`, ...Object.entries(about).filter(([, value]) => value).map(([what, value]) => `<meta property="${what}" content="${value}">`),
+      `<meta name="twitter:card" content="summary_large_image">`].join("\n");
   }
 
   function sendFile(name, film, file, req, res) {
     check(name);
     const range = /^bytes=\d+-\d*$/.exec(req.headers.range ?? "")?.[0];
     return ask(name, { film, file, range }, res, (body, { length, range }) => {
-      res.writeHead(range ? 206 : 200, { ...safe, "content-type": "application/octet-stream", "content-length": length, "accept-ranges": "bytes", "cache-control": "private, max-age=3600", ...(range && { "content-range": range }) });
+      res.writeHead(range ? 206 : 200, { ...safe, "content-type": file === COVER ? "image/jpeg" : "application/octet-stream", "content-length": length, "accept-ranges": "bytes", "cache-control": "private, max-age=3600", ...(range && { "content-range": range }) });
       return pipeline(body, meter(name, addressOf(req)), res);
     });
   }

@@ -8,8 +8,9 @@ Mac  ── locked film ──▶  relay  ── locked film ──▶  browser
 ```
 
 - **It keeps nothing.** No film, no film's name, no viewer's address. Only how much credit each Mac has left.
-- **It can't watch.** The key is in the part of the link that browsers don't send. A film with an open key is refused.
-- **It shows only our page.** A Mac fills in locked data, so nobody can use the relay to host a page of their own.
+- **It can't watch a private film.** The key is in the part of the link that browsers don't send, or locked with a password.
+  A film for anyone has its key on the page, for the relay as for everybody else.
+- **It shows only our page.** A Mac only fills in data, so nobody can use the relay to host a page of their own.
 
 It is Node 24 without any package: `relay.mjs` passes films on, `ledger.mjs` counts credit, `apple.mjs` checks purchases.
 

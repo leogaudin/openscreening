@@ -75,12 +75,11 @@ public struct Shelved: Sendable {
 }
 
 public enum LibraryError: LocalizedError {
-    case noStorage, needsStorage, badRange
+    case noStorage, badRange
 
     public var errorDescription: String? {
         switch self {
         case .noStorage: "Connect the storage of this film first."
-        case .needsStorage: "A film that anyone can watch needs a storage of your own."
         case .badRange: "This part of the file can't be read."
         }
     }
@@ -133,11 +132,15 @@ public final class Library: @unchecked Sendable {
     private func shelf(_ slug: String) -> URL { folder.appending(path: slug + ".files") }
 
     private func write(_ film: Prepared, door: Door) throws {
-        if case .open = door { throw LibraryError.needsStorage }
-        try Studio.sealed(film, door: door).write(to: shelf(film.slug).appending(path: Self.page), options: .atomic)
+        let folder = shelf(film.slug), cover = folder.appending(path: Prepared.cover)
+        if case .open = door { try film.details.poster.write(to: cover, options: .atomic) }
+        try Studio.sealed(film, door: door).write(to: folder.appending(path: Self.page), options: .atomic)
+        // The cover is a file of its own only while anyone may watch.
+        if case .open = door { return }
+        try? FileManager.default.removeItem(at: cover)
     }
 
-    /// Finds what a viewer asks for. Only films that are shown from this Mac are here, and only locked.
+    /// Finds what a viewer asks for. Only films that are shown from this Mac are here.
     public func find(_ file: String, of slug: String) -> Shelved? {
         guard let film = films.first(where: { $0.slug == slug && $0.place == .mac }), file.wholeMatch(of: /[a-z0-9][a-z0-9-]*(\.[a-z]+)?/) != nil else { return nil }
         let url = shelf(slug).appending(path: file)

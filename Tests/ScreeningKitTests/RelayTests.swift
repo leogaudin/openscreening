@@ -53,13 +53,22 @@ private struct Shelf {
         #expect(!FileManager.default.fileExists(atPath: shelf.folder.appending(path: "library/abcdefgh2345.files").path))
     }
 
-    @Test func aFilmForAnyoneIsNotShownThroughTheRelay() async throws {
-        let shelf = try Shelf()
+    @Test func onlyAFilmForAnyoneTellsTheRelayItsKeyTitleAndCover() async throws {
+        let shelf = try Shelf(), library = shelf.library
         defer { try? FileManager.default.removeItem(at: shelf.folder) }
-        #expect(throws: LibraryError.needsStorage) { try shelf.host(.open) }
-        let film = try shelf.host(.link)
-        await #expect(throws: LibraryError.needsStorage) { try await shelf.library.change(film, access: .open, on: nil) }
-        #expect(shelf.library.films == [film])
+        func page(_ film: Film) throws -> Envelope {
+            let page = try #require(library.find("film.json", of: film.slug))
+            return try JSONDecoder().decode(Envelope.self, from: page.read(0..<page.size))
+        }
+        let film = try await library.change(shelf.host(.link), access: .open, on: nil), open = try page(film)
+        #expect(open.key == shelf.ready.vault.master && open.title == shelf.ready.details.title)
+        #expect(library.find("cover.jpg", of: film.slug)?.size == shelf.ready.details.poster.count)
+        #expect(library.link(film) == film.page)
+        for access in [Access.link, .password("four short words")] {
+            let closed = try page(await library.change(film, access: access, on: nil))
+            #expect(closed.key == nil && closed.title == nil && closed.note == nil)
+            #expect(library.find("cover.jpg", of: film.slug) == nil)
+        }
     }
 
     @Test(arguments: [0, 1, Download.chunk, Download.chunk + 1, 3 * Download.chunk - 5]) func downloadsAreLockedAndComeBackWhole(size: Int) async throws {

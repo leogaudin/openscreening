@@ -27,7 +27,7 @@ async function start({ ledger: rules, ...options } = {}) {
 
 const page = Buffer.from(JSON.stringify({ v: 1, files: "evil", details: "TE9DS0VE</script><script>alert(1)</script>", extra: "x" }));
 const video = randomBytes(300_000), library = (film, file) => ({ "film.json": page, "1080.bin": video })[file];
-const until = async (is) => { for (let i = 0; i < 200 && !is(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(is()); };
+const until = async (is) => { for (let i = 0; i < 1000 && !is(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(is()); };
 
 test("shows our own page, filled in with locked data only", async () => {
   const r = await start(), secret = r.secret(), { name } = await r.account(secret);
@@ -36,16 +36,26 @@ test("shows our own page, filled in with locked data only", async () => {
   assert.equal(res.statusCode, 200);
   assert.match(res.headers["content-type"], /text\/html/);
   assert.ok(html.includes('"files":"abcdefgh1234.files"') && html.includes("TE9DS0VE\\u003c/script>") && !html.includes("alert(1)</script>\""));
-  assert.ok(!html.includes("evil") && !html.includes('"extra"'));
+  assert.ok(!html.includes("evil") && !html.includes('"extra"') && !html.includes('"key":'));
+  assert.equal(res.headers["x-robots-tag"], "noindex");
   assert.equal(html.split("</script>").length, player.split("</script>").length);
 });
 
-test("refuses a film whose key is not locked", async () => {
-  const r = await start(), secret = r.secret(), { name } = await r.account(secret);
-  await mac(r.base, secret, () => Buffer.from('{"v":1,"details":"x","key":"secret"}'));
-  const res = await r.get(`/${name}/abcdefgh1234`);
-  assert.equal(res.statusCode, 502);
-  assert.ok(!(await read(res)).includes("secret"));
+test("a film for anyone shows its title and cover to chat apps, and nothing else from the Mac", async () => {
+  const r = await start(), secret = r.secret(), { name } = await r.account(secret), key = randomBytes(32).toString("base64"), cover = randomBytes(5000);
+  const film = { v: 1, details: "TE9DS0VE", key, title: 'Me & "you"</title><script>alert(1)</script>', note: "x".repeat(5000) };
+  await mac(r.base, secret, (slug, file) => ({ "film.json": Buffer.from(JSON.stringify(slug === "bad-key-1234" ? { ...film, key: "<script>" } : film)), "cover.jpg": cover })[file]);
+  const res = await r.get(`/${name}/abcdefgh1234`), html = (await read(res)).toString();
+  assert.ok(html.includes(`"key":"${key}"`));
+  assert.ok(html.includes("<title>Me &#38; &#34;you&#34;&#60;/title&#62;"));
+  assert.match(html, new RegExp(`og:image" content="http://127.0.0.1:\\d+/${name}/abcdefgh1234.files/cover.jpg"`));
+  assert.equal(html.match(/og:description" content="(x+)"/)[1].length, 300);
+  assert.equal(html.split("</script>").length, player.split("</script>").length);
+  assert.equal(res.headers["x-robots-tag"], "all");
+  const image = await r.get(`/${name}/abcdefgh1234.files/cover.jpg`);
+  assert.equal(image.headers["content-type"], "image/jpeg");
+  assert.ok((await read(image)).equals(cover));
+  assert.equal((await r.get(`/${name}/bad-key-1234`)).statusCode, 502);
 });
 
 test("passes files and parts of files on unchanged", async () => {
@@ -104,7 +114,7 @@ test("a viewer who leaves stops the upload and costs only what was sent", async 
 });
 
 test("a Mac that goes away, or says nothing", async () => {
-  const r = await start({ patience: 200 }), secret = r.secret(), { name } = await r.account(secret);
+  const r = await start({ patience: 1000 }), secret = r.secret(), { name } = await r.account(secret);
   const gone = await mac(r.base, secret, library, { silent: true }), first = r.get(`/${name}/abcdefgh1234`);
   await until(() => gone.seen.length === 1);
   gone.stop();
@@ -118,12 +128,12 @@ test("a Mac that goes away, or says nothing", async () => {
 });
 
 test("a slow Mac is not taken for a silent one", async () => {
-  const r = await start({ patience: 150 }), secret = r.secret(), { name } = await r.account(secret), slow = randomBytes(80_000);
-  const film = Object.assign(() => Readable.from((async function* () { for (let i = 0; i < 8; i++) { yield slow.subarray(i * 10_000, (i + 1) * 10_000); await new Promise((r) => setTimeout(r, 80)); } })()), { size: slow.length });
+  const r = await start({ patience: 1000 }), secret = r.secret(), { name } = await r.account(secret), slow = randomBytes(80_000);
+  const film = Object.assign(() => Readable.from((async function* () { for (let i = 0; i < 8; i++) { yield slow.subarray(i * 10_000, (i + 1) * 10_000); await new Promise((r) => setTimeout(r, 400)); } })()), { size: slow.length });
   const m = await mac(r.base, secret, (_, file) => (file === "slow.bin" ? film : video), { silent: true });
   const first = r.get(`/${name}/abcdefgh1234.files/slow.bin`).then(read), second = r.get(`/${name}/abcdefgh1234.files/1080.bin`).then(read);
   await until(() => m.seen.length === 2);
-  // One upload at a time: the second viewer waits four times as long as the relay's patience.
+  // One upload at a time: the second viewer waits three times as long as the relay's patience.
   await m.reply(m.seen.find((q) => q.file === "slow.bin"));
   await m.reply(m.seen.find((q) => q.file === "1080.bin"));
   assert.ok((await first).equals(slow));

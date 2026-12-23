@@ -17,8 +17,8 @@ plays it in any current browser.
 
 - **Nothing to set up.** The film stays on your Mac and goes from there to your viewers, as long as the Mac is awake.
 - **Or always online.** Connect your own storage bucket, and the page and the video are plain files in your account.
-- **Private.** Only people with the link can watch, or only people with a password. The film is encrypted before it
-  leaves the Mac. On your own storage you can also open it to anyone.
+- **Private, or public.** Only people with the link can watch, only people with a password, or anyone. The film is
+  encrypted before it leaves the Mac.
 - **Sharp.** Up to 4K, with the quality following the viewer's connection. Wide screen, vertical and HDR films work.
 - **Clean.** Your film, your title, captions, and nothing else. No logo, no suggestions, no tracking.
 - **Files to download.** Offer the film in full quality, or any other file, on the same page.

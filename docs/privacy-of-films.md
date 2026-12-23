@@ -10,16 +10,19 @@
 |---|---|
 | Only with the link | In the link, after the `#`. Browsers never send that part to the server. |
 | With a password | On the page, locked with the password (PBKDF2, 600,000 rounds). |
-| Anyone, only on your own storage | On the page. |
+| Anyone | On the page, with the title and cover. |
 
 A film goes one of two ways. **From your Mac**, it passes a relay that sends it on and keeps nothing. **From your own
 storage**, it is uploaded once and stays there. Files to download are locked with a key of the same film.
 
 ## What it protects
 
+This is about films for people with the link or a password. A film for anyone is public, also for the storage and the
+relay.
+
 - Someone who gets into the bucket, or finds a file's address, sees encrypted data without a title.
 - The storage company can't watch the film from the files it stores.
-- The relay can't watch it from what passes. It refuses a film whose key is not locked.
+- The relay can't watch it from what passes.
 
 ## What it doesn't
 
