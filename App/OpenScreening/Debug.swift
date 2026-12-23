@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Opens the app in a given state and takes a picture of its window:
 ///
-///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience|downloads|credit
+///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience|downloads|credit|relay
 ///                   -debugFilm <file> -debugFilms <folder> -debugSnapshot <name> -debugSize 1120x740 -appearance dark|light
 ///                   -debugStart YES to really convert and show, with the storage from the S3_ variables or the relay from RELAY_URL
 ///                   -debugStay YES to close the window afterwards and keep running
@@ -21,7 +21,7 @@ enum Debug {
         let folder = temporary.appending(path: "debug-library-\(UUID().uuidString)")
         let secrets = ShortMemory()
         let relay = ProcessInfo.processInfo.environment["RELAY_URL"].flatMap(URL.init(string:))
-        let cinema = try Cinema(folder: folder, secrets: secrets, relay: relay)
+        let cinema = try Cinema(folder: folder, secrets: secrets, officialRelay: relay, ownRelay: nil)
         if stage != "empty" {
             let e = ProcessInfo.processInfo.environment
             cinema.form = StorageForm(provider: e["S3_ENDPOINT"] == nil ? .cloudflare : .other, endpoint: e["S3_ENDPOINT"] ?? "https://demo.r2.cloudflarestorage.com",
@@ -50,8 +50,7 @@ enum Debug {
         case "password": cinema.draft?.kind = .password
         case "converting": cinema.job = .converting(0.62)
         case "failed": cinema.job = .failed(Storage.Failure(status: 403, code: "AccessDenied").localizedDescription)
-        case "storage": cinema.isSettingUp = true
-        case "credit": cinema.isBuying = true
+        case "storage", "credit", "relay": cinema.sheet = Cinema.Sheet(rawValue: stage)
         case "done":
             let slug = "the-long-way-home-7fk2mq9x"
             cinema.job = .done(Film(id: UUID(), slug: slug, title: cinema.draft?.title ?? "", kind: .open, duration: 60, bytes: 90_000_000,

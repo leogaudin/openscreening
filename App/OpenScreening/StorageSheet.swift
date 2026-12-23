@@ -43,9 +43,14 @@ struct StorageSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                Text("The secret key stays in this Mac's keychain.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                if cinema.relay == nil {
+                    Text("Or show films from this Mac.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                    Button("Connect a relay") { cinema.sheet = .relay }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.bulbText)
+                } else {
+                    Text("The secret key stays in this Mac's keychain.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                }
                 Spacer()
-                Button("Cancel") { cinema.isSettingUp = false }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)
+                Button("Cancel") { cinema.sheet = nil }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)
                 Button(isChecking ? "Testing…" : "Test and connect", action: connect)
                     .buttonStyle(Primary()).keyboardShortcut(.defaultAction).disabled(!form.isComplete || secret.isEmpty || isChecking)
             }

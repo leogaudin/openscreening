@@ -1,22 +1,18 @@
-# The relay on a server of its own: DOMAIN=relay.example.com docker compose up -d --build
+# The relay on a server of its own: DOMAIN=relay.example.com ACCESS_KEY=… docker compose up -d --build
 name: openscreening-relay
 services:
   relay:
-    build: { context: .., dockerfile: relay/Dockerfile }
+    build: .
     restart: unless-stopped
     init: true
     read_only: true
-    environment:
-      BEHIND_PROXY: "1"
-      FREE_GB: ${FREE_GB:-5}
-      FREE_GB_A_DAY: ${FREE_GB_A_DAY:-200}
-      PRODUCTS: ${PRODUCTS:-}
-      TAKES_SANDBOX: ${TAKES_SANDBOX:-}
-    volumes: [credit:/data]
+    stop_grace_period: 2s # It would wait for the Macs to hang up, and they stay on the line.
+    environment: [ACCESS_KEY, ADMIN_KEY, OPEN_TO, FREE_GB, FREE_GB_A_DAY, SHOP, APPLE_PRODUCTS, APPLE_BUNDLE, APPLE_SANDBOX]
+    volumes: [data:/relay/data]
   web:
     image: caddy:2-alpine
     restart: unless-stopped
     ports: ["80:80", "443:443", "443:443/udp"]
     environment: { DOMAIN: "${DOMAIN:?set DOMAIN to the address of this relay}" }
     volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "certificates:/data"]
-volumes: { credit: {}, certificates: {} }
+volumes: { data: {}, certificates: {} }

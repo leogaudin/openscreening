@@ -36,8 +36,13 @@ struct ContentView: View {
         .fileImporter(isPresented: $isChoosing, allowedContentTypes: [.movie]) {
             if case .success(let url) = $0 { Task { await cinema.open(url) } }
         }
-        .sheet(isPresented: $cinema.isSettingUp) { StorageSheet(cinema: cinema) }
-        .sheet(isPresented: $cinema.isBuying) { CreditSheet(cinema: cinema) }
+        .sheet(item: $cinema.sheet) { sheet in
+            switch sheet {
+            case .storage: StorageSheet(cinema: cinema)
+            case .credit: CreditSheet(cinema: cinema)
+            case .relay: RelaySheet(cinema: cinema)
+            }
+        }
         .alert(cinema.message ?? "", isPresented: Binding(get: { cinema.message != nil }, set: { if !$0 { cinema.message = nil } })) {}
         #if DEBUG
         .task { await Debug.run(cinema) }
@@ -55,17 +60,17 @@ struct TopBar: View {
             }
             Spacer()
             if cinema.relay != nil {
-                Button { cinema.isBuying = true } label: {
+                Button { cinema.sheet = cinema.ownRelay == nil ? .credit : .relay } label: {
                     HStack(spacing: 8) {
-                        if !cinema.shown.isEmpty { light(cinema.relayState.isOnline && cinema.account?.balance ?? 1 > 0 && cinema.account?.blocked == nil) }
-                        Text(!cinema.shown.isEmpty && !cinema.relayState.isOnline ? "Offline" : cinema.account.map { "\($0.balance.credit) left" } ?? "Credit").monospacedDigit()
+                        if !cinema.shown.isEmpty { light(cinema.relayState.isOnline && cinema.account?.canShow != false) }
+                        Text(!cinema.shown.isEmpty && !cinema.relayState.isOnline ? "Offline" : cinema.account?.left.map { "\($0.credit) left" } ?? cinema.ownRelay?.host() ?? "Relay").monospacedDigit()
                     }
                 }
                 .buttonStyle(Secondary()).disabled(cinema.isWorking)
             }
             // With a relay, a storage is an extra: it shows up here once there is one.
             if cinema.relay == nil || cinema.storage != nil {
-                Button { cinema.isSettingUp = true } label: {
+                Button { cinema.sheet = .storage } label: {
                     HStack(spacing: 8) {
                         light(cinema.storage != nil)
                         Text(cinema.storage == nil ? "Connect storage" : "\(cinema.form.provider.rawValue) · \(cinema.form.bucket)")

@@ -53,6 +53,15 @@ private struct Shelf {
         #expect(!FileManager.default.fileExists(atPath: shelf.folder.appending(path: "library/abcdefgh2345.files").path))
     }
 
+    @Test func filmsGetNewLinksWithAnotherRelay() throws {
+        let shelf = try Shelf(), film = try shelf.host(.link), secret = "#" + shelf.ready.vault.master.base64URL
+        defer { try? FileManager.default.removeItem(at: shelf.folder) }
+        try shelf.library.move { URL(string: "https://own.test/me/" + $0)! }
+        let moved = try #require(shelf.library.films.first)
+        #expect(moved.id == film.id && shelf.library.link(moved).absoluteString == "https://own.test/me/abcdefgh2345" + secret)
+        #expect(try Library(folder: shelf.folder.appending(path: "library"), secrets: ShortMemory()).films == [moved])
+    }
+
     @Test func onlyAFilmForAnyoneTellsTheRelayItsKeyTitleAndCover() async throws {
         let shelf = try Shelf(), library = shelf.library
         defer { try? FileManager.default.removeItem(at: shelf.folder) }
@@ -114,7 +123,7 @@ private struct Shelf {
     }
 
     @Test func aFilmGoesFromThisMacToAViewer() async throws {
-        let relay = Relay(address: URL(string: ProcessInfo.processInfo.environment["RELAY_URL"]!)!, secret: Relay.newSecret()), account = try await relay.account()
+        let e = ProcessInfo.processInfo.environment, relay = Relay(address: URL(string: e["RELAY_URL"]!)!, secret: Relay.newSecret(), key: e["RELAY_KEY"]), account = try await relay.account()
         let shelf = try Shelf(), (url, data) = try shelf.file(9_000_000), seen = Seen()
         defer { try? FileManager.default.removeItem(at: shelf.folder) }
         let film = try await shelf.library.offer(url, with: try shelf.host(.link, at: relay.page(shelf.ready.slug, of: account).absoluteString), on: nil)
@@ -133,14 +142,15 @@ private struct Shelf {
         #expect(try await get(".files/720.bin").1 == 404)
         let download = try #require(shelf.library.downloads(film).first)
         #expect(try await shelf.open(download) { try await get(".files/\(download.id)", $0).0 } == data)
-        let left = try await relay.account().balance
-        #expect(account.balance - left > 9_000_000 && account.balance - left < 9_100_000)
-        #expect(await seen.bytes == account.balance - left)
+        let sent = await seen.bytes
+        #expect(sent > 9_000_000 && sent < 9_100_000)
+        if let before = account.left, let left = try await relay.account().left { #expect(sent == before - left) }
 
         showing.cancel()
         await showing.value
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await get("").1 == 503)
         await #expect(throws: Relay.Failure(status: 403, code: "signature")) { try await relay.buy("not.a.purchase") }
+        await #expect(throws: Relay.Failure.self) { try await Relay(address: relay.address.appending(path: "nothing"), secret: Relay.newSecret()).account() }
     }
 }

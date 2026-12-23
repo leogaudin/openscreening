@@ -66,7 +66,7 @@ struct ShowingMenu: View {
 
     var body: some View {
         Text(cinema.relayState.isOnline ? "Showing \(cinema.shown.count == 1 ? "1 film" : "\(cinema.shown.count) films")" : "Offline. Trying again…")
-        if let account = cinema.account { Text("\(account.balance.credit) of credit left") }
+        if let left = cinema.account?.left { Text("\(left.credit) of credit left") }
         Divider()
         ForEach(cinema.shown.prefix(8)) { film in Button("Copy Link to “\(film.title)”") { cinema.copyLink(film) } }
         Divider()
@@ -82,6 +82,8 @@ extension Cinema {
         if let debug = try Debug.cinema() { return debug }
         #endif
         clearLeftovers()
-        return try Cinema(folder: .applicationSupportDirectory.appending(path: "Library"), secrets: Keychain(service: "org.leogaudin.openscreening"), relay: relayAddress)
+        return try Cinema(folder: .applicationSupportDirectory.appending(path: "Library"), secrets: Keychain(service: "org.leogaudin.openscreening"),
+                          officialRelay: (Bundle.main.object(forInfoDictionaryKey: "OpenScreeningRelay") as? String).flatMap(URL.init(string:)),
+                          ownRelay: UserDefaults.standard.string(forKey: "relay").flatMap(URL.init(string:)))
     }
 }

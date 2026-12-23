@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Puts the player into one HTML file, which the app fills in for every film."""
+"""Puts the player into one HTML file, which the app and the relay fill in for every film."""
 from pathlib import Path
 import re
 
@@ -12,6 +12,6 @@ for mark, text in {"/*CSS*/": (web / "player.css").read_text(), "/*HLS*/": hls, 
 credit = "<!-- OpenScreening player: AGPL-3.0-only, https://github.com/leogaudin/openscreening. hls.js 1.7.5: Apache-2.0, https://github.com/video-dev/hls.js -->"
 page = page.replace("<html lang=\"en\">", "<html lang=\"en\">\n" + credit, 1)
 assert credit in page
-out = web.parent / "Sources/ScreeningKit/Resources/player.html"
-out.write_text(page)
-print(f"{out.relative_to(web.parent)}: {len(page) // 1024} KB")
+for place in ["Sources/ScreeningKit/Resources", "relay/src"]:
+    (web.parent / place / "player.html").write_text(page)
+print(f"player.html: {len(page) // 1024} KB")

@@ -116,6 +116,11 @@ public final class Library: @unchecked Sendable {
         return try add(ready, door: door, page: page, place: .mac)
     }
 
+    /// Films on this Mac get new links when they go through another relay.
+    public func move(to page: (_ slug: String) -> URL) throws {
+        try change { list in for i in list.indices where list[i].place == .mac { list[i].page = page(list[i].slug) } }
+    }
+
     private func add(_ ready: Prepared, door: Door, page: URL, place: Film.Place) throws -> Film {
         var film = Film(id: UUID(), slug: ready.slug, title: ready.details.title, kind: .link, duration: ready.details.duration,
                         bytes: ready.bytes, page: page, added: Date(), place: place)

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "openscreening-relay",
+  "main": "src/relay.js",
+  "compatibility_date": "2026-12-01",
+  "rules": [{ "type": "Text", "globs": ["**/*.html", "**/*.pem"], "fallthrough": true }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "ACCOUNTS", "class_name": "Account" },
+      { "name": "TILL", "class_name": "Till" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Account", "Till"] }],
+  // Settings are made in your account, and stay there when you deploy again.
+  "keep_vars": true,
+  // A relay keeps no list of who watched what.
+  "observability": { "enabled": false }
+}

@@ -61,7 +61,7 @@ struct Composer: View {
                     .toggleStyle(.switch).controlSize(.small).tint(Palette.bulb)
                     Spacer(minLength: 0)
                     if current.place == .storage, cinema.storage == nil {
-                        Button("Connect storage") { cinema.isSettingUp = true }.buttonStyle(Primary(large: true))
+                        Button("Connect storage") { cinema.sheet = .storage }.buttonStyle(Primary(large: true))
                     } else {
                         Button("Start the screening") { cinema.start() }
                             .buttonStyle(Primary(large: true)).keyboardShortcut(.defaultAction)

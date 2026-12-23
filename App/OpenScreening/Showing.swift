@@ -6,17 +6,17 @@ import StoreKit
 
 /// Films that viewers get straight from this Mac.
 extension Cinema {
-    static var relayAddress: URL? {
-        (UserDefaults.standard.string(forKey: "relay") ?? Bundle.main.object(forInfoDictionaryKey: "OpenScreeningRelay") as? String).flatMap(URL.init(string:))
+    /// The secret is this Mac's account at a relay: whoever has it has the credit. Every relay gets one of its own.
+    static func relay(at address: URL, key: String?, in secrets: any Secrets) throws -> Relay {
+        let name = "relay " + (address.host() ?? "")
+        if let kept = secrets.load(name) { return Relay(address: address, secret: String(decoding: kept, as: UTF8.self), key: key) }
+        let new = Relay.newSecret()
+        try secrets.save(Data(new.utf8), for: name)
+        return Relay(address: address, secret: new, key: key)
     }
 
-    /// The secret is this Mac's account at the relay: whoever has it has the credit.
-    static func relaySecret(in secrets: any Secrets) throws -> String {
-        if let kept = secrets.load("relay") { return String(decoding: kept, as: UTF8.self) }
-        let new = Relay.newSecret()
-        try secrets.save(Data(new.utf8), for: "relay")
-        return new
-    }
+    static func ownRelayKey(in secrets: any Secrets) -> String? { secrets.load("relay key").map { String(decoding: $0, as: UTF8.self) } }
+    var ownRelayKey: String? { Self.ownRelayKey(in: secrets) }
 
     var shown: [Film] { films.filter { $0.place == .mac } }
 
@@ -42,8 +42,11 @@ extension Cinema {
             Task {
                 var awake: (any NSObjectProtocol)?
                 defer { awake.map(ProcessInfo.processInfo.endActivity) }
+                var seen = Date.distantPast
                 while !Task.isCancelled {
-                    if let new = try? await relay.account() { account = new }
+                    // A quiet relay can sleep: it is only asked again after somebody has watched.
+                    let latest = watched.values.max() ?? .distantPast
+                    if account == nil || latest > seen, let new = try? await relay.account() { (account, seen) = (new, latest) }
                     // A battery should not run empty for a film that nobody watches.
                     if isPluggedIn, awake == nil {
                         awake = ProcessInfo.processInfo.beginActivity(options: .idleSystemSleepDisabled, reason: "Showing films to viewers")
@@ -57,7 +60,7 @@ extension Cinema {
         ]
     }
 
-    private func stopShowing() {
+    func stopShowing() {
         showing.forEach { $0.cancel() }
         showing = []
     }
@@ -85,21 +88,19 @@ extension Cinema {
     // MARK: Credit
 
     func buy(_ product: Product) async throws {
-        guard let relay else { return }
-        let account = try await signIn(to: relay)
-        if case .success(let bought) = try await product.purchase(options: [.appAccountToken(account.token)]) { try await redeem(bought) }
+        guard let relay, let apple = try await signIn(to: relay).apple else { return }
+        if case .success(let bought) = try await product.purchase(options: [.appAccountToken(apple.token)]) { try await redeem(bought) }
     }
 
     /// A purchase is only finished once the relay has added its credit, so none gets lost on the way.
     private func redeem(_ bought: VerificationResult<Transaction>) async throws {
-        guard let relay, case .verified(let transaction) = bought else { return }
+        guard ownRelay == nil, let relay, case .verified(let transaction) = bought else { return }
         if transaction.revocationDate == nil { account = try await relay.buy(bought.jwsRepresentation) }
         await transaction.finish()
     }
 
     /// Purchases that were interrupted, or approved later by a parent.
     func redeemOpenPurchases() async {
-        guard relay != nil else { return }
         for await bought in Transaction.unfinished { try? await redeem(bought) }
         for await bought in Transaction.updates { try? await redeem(bought) }
     }

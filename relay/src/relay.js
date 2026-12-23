@@ -1,0 +1,124 @@
+// Passes films from Macs to browsers. It keeps no film, no film's name and no viewer's address.
+//
+// A Mac keeps a WebSocket open (`/v1/line`). When a browser wants something, the relay sends a question there, the Mac answers
+// with a request of its own (`PUT /v1/answer/<id>`), and its body goes straight to the browser.
+import { GB } from "./credit.js";
+import { message } from "./messages.js";
+import { isSame, nameOf } from "./names.js";
+import player from "./player.html";
+import * as apple from "./shops/apple.js";
+import { Trouble } from "./trouble.js";
+
+export { Account, Till } from "./account.js";
+
+const PAGE_LIMIT = 16e6, COVER = "cover.jpg", SAFE = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-robots-tag": "noindex" };
+
+export default {
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    try { return await (pathname.startsWith("/v1/") ? serveMac : serveViewer)(request, env, pathname); }
+    catch (error) {
+      const answer = Trouble.answer(error);
+      if (pathname.startsWith("/v1/") || pathname.includes(".files/")) return answer;
+      return html(message((await answer.json()).error), { status: answer.status, headers: [503, 504].includes(answer.status) ? { "retry-after": "15" } : {} });
+    }
+  },
+};
+
+const accountOf = (env, name) => env.ACCOUNTS.get(env.ACCOUNTS.idFromName(name));
+const html = (text, { status = 200, headers } = {}) => new Response(text, { status, headers: { ...SAFE, "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...headers } });
+
+// ---- The Mac's side
+
+async function serveMac(request, env, path) {
+  let found;
+  if ((found = /^\/v1\/accounts\/([a-z2-7]{20})(\/credit|\/blocked)?$/.exec(path))) return manage(request, env, found[1], found[2]);
+  if (path === "/v1/shops/apple" && request.method === "POST") return sell(await apple.read(await json(request), env), env);
+
+  if (env.OPEN_TO !== "anyone") {
+    if (!env.ACCESS_KEY) throw new Trouble(503, "setup");
+    if (!isSame(request.headers.get("x-access-key"), env.ACCESS_KEY)) throw new Trouble(401, "key");
+  }
+  const secret = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!secret) throw new Trouble(401, "secret");
+  const name = nameOf(secret), account = accountOf(env, name), pass = (to) => account.fetch(new Request("https://account" + to, request));
+  if ((found = /^\/v1\/answer\/([\w-]{36})$/.exec(path)) && ["PUT", "DELETE"].includes(request.method)) return pass("/answer/" + found[1]);
+  if (request.method !== "GET") throw new Trouble(404, "path");
+  const address = request.headers.get("cf-connecting-ip");
+  if (path === "/v1/account") return Response.json(describe(name, await account.signIn(address), env));
+  if (path === "/v1/line" && request.headers.get("upgrade") === "websocket") {
+    await account.signIn(address);
+    return pass("/line" + new URL(request.url).search);
+  }
+  throw new Trouble(404, "path");
+}
+
+/** What the app hears about its account, and where it can get more credit. */
+const describe = (name, state, env) => ({ name, ...state, shop: env.SHOP?.replace("{account}", name), apple: apple.offer(name, env) });
+
+async function json(request) {
+  if (Number(request.headers.get("content-length")) > 1e5) throw new Trouble(413, "length");
+  try { return await request.json(); } catch { throw new Trouble(400, "json"); }
+}
+
+/** For whoever runs this relay, and for shops outside of it: look at an account, add credit, take it back, block. */
+async function manage(request, env, name, what) {
+  if (!env.ADMIN_KEY || !isSame(request.headers.get("authorization"), "Bearer " + env.ADMIN_KEY)) throw new Trouble(401, "key");
+  const account = accountOf(env, name), orders = {
+    "GET": () => account.state(),
+    "PUT/credit": async () => {
+      const { ref, gb, until = null } = await json(request), end = until && Date.parse(until);
+      if (typeof ref !== "string" || !(gb >= 0) || Number.isNaN(end)) throw new Trouble(400, "credit");
+      return account.add(ref, Math.round(gb * GB), end);
+    },
+    "DELETE/credit": () => {
+      const ref = new URL(request.url).searchParams.get("ref");
+      if (!ref) throw new Trouble(400, "credit");
+      return account.void(ref, true);
+    },
+    "PUT/blocked": async () => account.block((await json(request)).why || null),
+  };
+  const order = orders[request.method + (what ?? "")], state = await order?.();
+  if (!state) throw new Trouble(404, order ? "account" : "path");
+  return Response.json({ name, ...state });
+}
+
+async function sell({ name, ref, bytes, isVoid }, env) {
+  const account = accountOf(env, name), state = isVoid === undefined ? await account.add(ref, bytes, null) : await account.void(ref, isVoid);
+  if (!state) throw new Trouble(404, "account");
+  return Response.json(describe(name, state, env));
+}
+
+// ---- The viewer's side
+
+async function serveViewer(request, env, path) {
+  if (!["GET", "HEAD"].includes(request.method)) throw new Trouble(405, "method");
+  const [, name, film, file = "film.json"] = /^\/([a-z2-7]{20})\/([a-z0-9-]{8,100})(?:\.files\/([a-z0-9][a-z0-9.-]{0,60}))?$/.exec(path) ?? [];
+  if (!name || path.endsWith("/film.json")) throw new Trouble(404, "missing");
+  const answer = await accountOf(env, name).fetch(new Request(`https://account/film/${film}/${file}`, { headers: request.headers, signal: request.signal }));
+  if (!answer.ok) throw new Trouble(answer.status, (await answer.json()).error);
+  if (file === "film.json") return showPage(await sealed(answer), new URL(`${path}.files/${COVER}`, request.url).href, film);
+  const headers = { ...Object.fromEntries(answer.headers), ...SAFE, "content-type": file === COVER ? "image/jpeg" : "application/octet-stream", "cache-control": "private, max-age=3600" };
+  return new Response(answer.body, { status: answer.status, headers });
+}
+
+async function sealed(answer) {
+  if (Number(answer.headers.get("content-length")) > PAGE_LIMIT) throw new Trouble(502, "length");
+  try { return await answer.json(); } catch { throw new Trouble(502, "film"); }
+}
+
+/** The page is always our own: a Mac can only fill in data. The key is there only if anyone may watch. */
+function showPage({ v, details, lock, key, title, note }, cover, film) {
+  if (typeof details !== "string" || (key !== undefined && !/^[A-Za-z0-9+/]{43}=$/.test(key))) throw new Trouble(502, "film");
+  const data = JSON.stringify({ v, files: film + ".files", details, lock, key }).replaceAll("<", "\\u003c"), head = key ? card(title, note, cover) : HIDDEN;
+  return html(player.replace(/%(HEAD|FILM)%/g, (_, mark) => (mark === "HEAD" ? head : data)), { headers: key && { "x-robots-tag": "all" } });
+}
+
+const HIDDEN = `<title>Private screening</title>\n<meta name="robots" content="noindex">`;
+
+/** Only a film that anyone can watch shows its title and cover to search engines and chat apps. */
+function card(...texts) {
+  const [title, note, cover] = texts.map((text) => String(text ?? "").slice(0, 300).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`));
+  const about = Object.entries({ "og:title": title, "og:type": "video.other", "og:description": note, "og:image": cover }).filter(([, value]) => value);
+  return [`<title>${title}</title>`, ...about.map(([what, value]) => `<meta property="${what}" content="${value}">`), `<meta name="twitter:card" content="summary_large_image">`].join("\n");
+}

@@ -119,15 +119,16 @@ struct StorageForm: Codable, Equatable {
 @MainActor @Observable
 final class Cinema {
     let library: Library
-    /// Nil when this copy of the app has no relay.
-    let relay: Relay?
-    private let secrets: any Secrets
+    let secrets: any Secrets
+    /// The relay that comes with the app, and the one the user runs. Without either, films need a storage.
+    let officialRelay: URL?
+    private(set) var ownRelay: URL?
+    private(set) var relay: Relay?
     private(set) var films: [Film] = []
     var draft: Draft?
     var job: Job?
     var form = StorageForm()
-    var isSettingUp = false
-    var isBuying = false
+    var sheet: Sheet?
     var message: String?
     private var work: Task<Void, Never>?
     /// Converted but not fully uploaded yet.
@@ -140,9 +141,14 @@ final class Cinema {
     var showing: [Task<Void, Never>] = []
     var watched: [String: Date] = [:]
 
-    init(folder: URL, secrets: any Secrets, relay address: URL?) throws {
-        self.secrets = secrets
-        relay = try address.map { Relay(address: $0, secret: try Self.relaySecret(in: secrets)) }
+    enum Sheet: String, Identifiable {
+        case storage, credit, relay
+        var id: Self { self }
+    }
+
+    init(folder: URL, secrets: any Secrets, officialRelay: URL?, ownRelay: URL?) throws {
+        (self.secrets, self.officialRelay, self.ownRelay) = (secrets, officialRelay, ownRelay)
+        relay = if let ownRelay { try Self.relay(at: ownRelay, key: Self.ownRelayKey(in: secrets), in: secrets) } else { try officialRelay.map { try Self.relay(at: $0, key: nil, in: secrets) } }
         library = try Library(folder: folder, secrets: secrets)
         films = library.films
         if let data = UserDefaults.standard.data(forKey: "storage"), let saved = try? JSONDecoder().decode(StorageForm.self, from: data) { form = saved }
@@ -329,7 +335,7 @@ final class Cinema {
             try await library.remove(film, from: storage)
             reload()
         } catch LibraryError.noStorage {
-            isSettingUp = true
+            sheet = .storage
         } catch {
             message = error.localizedDescription
         }
@@ -344,6 +350,34 @@ final class Cinema {
         try secrets.save(Data(secret.utf8), for: "storage")
         form = new
         UserDefaults.standard.set(try JSONEncoder().encode(new), forKey: "storage")
-        isSettingUp = false
+        sheet = nil
+    }
+
+    // MARK: Relay
+
+    /// Moves the films on this Mac to a relay of the user. Nothing changes when it can't be reached.
+    func connect(relay text: String, key: String) async throws {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines), full = text.contains("://") ? text : "https://" + text
+        guard let address = URL(string: full), let host = address.host(), address.scheme == "https" || host == "localhost" else { throw URLError(.badURL) }
+        let new = try Self.relay(at: address, key: key, in: secrets), account = try await new.account()
+        try secrets.save(Data(key.utf8), for: "relay key")
+        UserDefaults.standard.set(address.absoluteString, forKey: "relay")
+        try use(new, account)
+        ownRelay = address
+    }
+
+    func leaveOwnRelay() async throws {
+        let official = try officialRelay.map { try Self.relay(at: $0, key: nil, in: secrets) }
+        try use(official, try await official?.account())
+        ownRelay = nil
+        UserDefaults.standard.removeObject(forKey: "relay")
+        secrets.remove("relay key")
+    }
+
+    private func use(_ new: Relay?, _ account: RelayAccount?) throws {
+        if let new, let account { try library.move { new.page($0, of: account) } }
+        stopShowing()
+        (relay, self.account, sheet) = (new, account, nil)
+        reload()
     }
 }

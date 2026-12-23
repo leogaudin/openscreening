@@ -1,5 +1,4 @@
 // A Mac as the relay sees it, for tests: answers questions from an object with files.
-import { createInterface } from "node:readline";
 import http from "node:http";
 
 const agent = new http.Agent({ keepAlive: true });
@@ -16,9 +15,9 @@ export async function read(res) {
 }
 
 /** `files(film, file)` gives a Buffer, a function (start, end) => stream with a `size`, or nothing. */
-export async function mac(base, secret, files, { silent = false } = {}) {
-  const headers = { authorization: "Bearer " + secret }, seen = [], results = [];
-  const line = await call(base, "GET", "/v1/line", { headers });
+export async function mac(base, headers, files, { silent = false, id = "mac" } = {}) {
+  const seen = [], results = [], line = new WebSocket(`${base.replace("http", "ws")}/v1/line?mac=${id}`, { headers });
+  await new Promise((done, fail) => { line.onopen = done; line.onerror = () => fail(new Error("no line")); });
   const reply = async (question) => {
     const { id, film, file, range } = question, found = files(film, file), path = "/v1/answer/" + id;
     if (!found) return call(base, "DELETE", path, { headers });
@@ -26,11 +25,9 @@ export async function mac(base, secret, files, { silent = false } = {}) {
     const body = typeof found === "function" ? found(start, end) : found.subarray(start, end + 1);
     return call(base, "PUT", path, { headers: { ...headers, "content-length": end - start + 1, ...(range && { "content-range": `bytes ${start}-${end}/${size}` }) }, body });
   };
-  createInterface({ input: line }).on("line", (text) => {
-    if (!text) return;
-    seen.push(JSON.parse(text));
+  line.onmessage = ({ data }) => {
+    seen.push(JSON.parse(data));
     if (!silent) reply(seen.at(-1)).then((res) => { res.resume(); results.push(res.statusCode); }, (error) => results.push(error.code));
-  }).on("error", () => {});
-  line.on("error", () => {});
-  return { seen, results, line, stop: () => line.destroy(), reply };
+  };
+  return { seen, results, line, stop: () => line.close(), reply };
 }

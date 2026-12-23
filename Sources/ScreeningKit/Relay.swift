@@ -1,20 +1,31 @@
 import Foundation
 
-/// What this Mac has at the relay.
+/// What this Mac has at a relay.
 public struct RelayAccount: Codable, Sendable, Equatable {
+    public struct Apple: Codable, Sendable, Equatable {
+        /// Ties a purchase to this account.
+        public var token: UUID
+        /// GB by App Store product.
+        public var products: [String: Double]
+    }
+
     /// Part of every link to a film on this Mac.
     public var name: String
-    /// Ties a purchase to this account.
-    public var token: UUID
-    /// Bytes that can still be sent to viewers.
-    public var balance: Int
     public var blocked: String?
-    /// Credits by App Store product.
-    public var products: [String: Int]
+    /// Bytes that can still be sent to viewers. Nil when the relay doesn't count.
+    public var left: Int?
+    /// GB that the relay gives everybody each 30 days.
+    public var free: Double?
+    /// Where to get more credit, if this relay has a shop.
+    public var shop: URL?
+    /// Nil when this relay sells nothing in the App Store.
+    public var apple: Apple?
+
+    public var canShow: Bool { left != 0 && blocked == nil }
 }
 
-/// Shows films straight from this Mac. The Mac only makes outgoing requests: one stays open, and the relay writes on it what
-/// a viewer needs. Each answer is a request of its own. See relay/relay.mjs.
+/// Shows films straight from this Mac. The Mac only makes outgoing connections: one stays open, and on it the relay asks for
+/// what a viewer needs. Each answer is a request of its own. See relay/src/relay.js.
 public final class Relay: Sendable {
     public enum State: Sendable, Equatable { case connecting, online, offline(String) }
 
@@ -23,23 +34,28 @@ public final class Relay: Sendable {
         public var code: String
         public var errorDescription: String? {
             switch code {
-            case "accounts": "Too many Macs joined from this network today. Try again tomorrow."
+            case "key": "The relay did not accept this key."
+            case "setup": "This relay has no key yet. Set ACCESS_KEY there first."
             case "signature", "app", "product", "account": "The relay did not accept this purchase."
             case "refunded": "This purchase was refunded."
-            default: "The relay answered with an error (\(status)\(code.isEmpty ? "" : ", " + code))."
+            case "": "There is no relay at this address (\(status))."
+            default: "The relay answered with an error (\(status), \(code))."
             }
         }
     }
 
     /// The most that one answer carries, and how many are sent at the same time.
     static let most = 32 << 20, atOnce = 6
+    /// How often this Mac checks its line, and how long it waits for a sign of life.
+    static let patience = Duration.seconds(20)
 
     public let address: URL
-    private let secret: String
+    private let secret: String, key: String?, mac: String
     private let session: URLSession
 
-    public init(address: URL, secret: String) {
-        (self.address, self.secret) = (address, secret)
+    /// `secret` is the account, `key` opens a relay that isn't for everybody, and `mac` tells several Macs with one account apart.
+    public init(address: URL, secret: String, key: String? = nil, mac: String = UUID().uuidString) {
+        (self.address, self.secret, self.key, self.mac) = (address, secret, key, mac)
         let settings = URLSessionConfiguration.ephemeral
         settings.httpMaximumConnectionsPerHost = Self.atOnce + 2
         settings.urlCache = nil
@@ -58,7 +74,7 @@ public final class Relay: Sendable {
 
     /// Adds credit for a purchase that Apple signed. Sending it twice is safe.
     public func buy(_ transaction: String) async throws -> RelayAccount {
-        try await ask("POST", "v1/credit", body: JSONEncoder().encode(["transaction": transaction]))
+        try await ask("POST", "v1/shops/apple", body: JSONEncoder().encode(["transaction": transaction]))
     }
 
     private func ask(_ method: String, _ path: String, body: Data? = nil) async throws -> RelayAccount {
@@ -66,14 +82,17 @@ public final class Relay: Sendable {
         request.httpBody = body
         let (data, response) = try await session.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw Failure(status: status, code: (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "") }
-        return try JSONDecoder().decode(RelayAccount.self, from: data)
+        guard status == 200, let account = try? JSONDecoder().decode(RelayAccount.self, from: data) else {
+            throw Failure(status: status, code: (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? "")
+        }
+        return account
     }
 
     private func request(_ method: String, _ path: String) -> URLRequest {
         var request = URLRequest(url: address.appending(path: path))
         request.httpMethod = method
         request.setValue("Bearer " + secret, forHTTPHeaderField: "authorization")
+        if let key { request.setValue(key, forHTTPHeaderField: "x-access-key") }
         return request
     }
 
@@ -86,26 +105,36 @@ public final class Relay: Sendable {
                     state: @escaping @Sendable (State) -> Void = { _ in }) async {
         var pause = 1.0
         while !Task.isCancelled {
+            var request = request("GET", "v1/line")
+            request.url?.append(queryItems: [URLQueryItem(name: "mac", value: mac)])
+            let line = session.webSocketTask(with: request)
+            defer { line.cancel(with: .goingAway, reason: nil) }
             do {
                 state(.connecting)
-                var request = request("GET", "v1/line")
-                // The relay writes an empty line every 15 seconds. Silence means that the line is dead.
-                request.timeoutInterval = 40
-                let (bytes, response) = try await session.bytes(for: request)
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                guard status == 200 else { throw Failure(status: status, code: "") }
+                line.resume()
+                try await line.ping(within: Self.patience)
                 state(.online)
                 pause = 1
-                try await withThrowingTaskGroup(of: Void.self) { group in
-                    var open = 0
-                    for try await line in bytes.lines {
-                        guard let question = try? JSONDecoder().decode(Question.self, from: Data(line.utf8)) else { continue }
-                        if open == Self.atOnce { try await group.next(); open -= 1 }
-                        open += 1
-                        group.addTask { await self.answer(question, find: find, sent: sent) }
+                try await withThrowingDiscardingTaskGroup { group in
+                    // Without an answer to a ping the line is dead: closing it also ends the wait for the next question.
+                    group.addTask {
+                        do {
+                            while true {
+                                try await Task.sleep(for: Self.patience)
+                                try await line.ping(within: Self.patience)
+                            }
+                        } catch { line.cancel(with: .goingAway, reason: nil) }
+                    }
+                    let desk = Desk(places: Self.atOnce)
+                    while true {
+                        guard case .string(let text) = try await line.receive(), let question = try? JSONDecoder().decode(Question.self, from: Data(text.utf8)) else { continue }
+                        await desk.enter()
+                        group.addTask {
+                            await self.answer(question, find: find, sent: sent)
+                            await desk.leave()
+                        }
                     }
                 }
-                throw URLError(.networkConnectionLost)
             } catch {
                 guard !Task.isCancelled else { return }
                 state(.offline(error.localizedDescription))
@@ -125,8 +154,16 @@ public final class Relay: Sendable {
         request.setValue("application/octet-stream", forHTTPHeaderField: "content-type")
         if question.range != nil { request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(file.size)", forHTTPHeaderField: "content-range") }
         // Viewers often leave or jump before a piece has arrived: then the relay hangs up, and that is fine.
-        guard let (_, response) = try? await session.upload(for: request, from: data), (response as? HTTPURLResponse)?.statusCode == 204 else { return }
+        guard let response = try? await upload(data, request), (response as? HTTPURLResponse)?.statusCode == 204 else { return }
         sent(question.film, data.count)
+    }
+
+    /// After a quiet time the relay may have closed connections that this Mac still counts on. Trying again opens new ones.
+    private func upload(_ data: Data, _ request: URLRequest) async throws -> URLResponse {
+        for _ in 0...Self.atOnce {
+            do { return try await session.upload(for: request, from: data).1 } catch URLError.networkConnectionLost {}
+        }
+        throw URLError(.networkConnectionLost)
     }
 
     /// The bytes to send: `bytes=0-99`, or `bytes=100-` for the rest. Whole files only when they are small.
@@ -135,5 +172,34 @@ public final class Relay: Sendable {
         guard let match = text.wholeMatch(of: /bytes=(\d+)-(\d*)/), let first = Int(match.1), first < size else { return nil }
         let end = min(Int(match.2).map { $0 + 1 } ?? size, size, first + most)
         return first < end ? first..<end : nil
+    }
+}
+
+/// Lets a few answers go out at the same time. The others wait.
+private actor Desk {
+    private var free: Int
+    private var queue: [CheckedContinuation<Void, Never>] = []
+    init(places: Int) { free = places }
+
+    func enter() async {
+        if free > 0 { free -= 1 } else { await withCheckedContinuation { queue.append($0) } }
+    }
+
+    func leave() {
+        if queue.isEmpty { free += 1 } else { queue.removeFirst().resume() }
+    }
+}
+
+extension URLSessionWebSocketTask {
+    /// Fails when the other side doesn't answer in time. Cancelling the connection answers the ping with an error.
+    fileprivate func ping(within limit: Duration) async throws {
+        let alarm = Task {
+            try await Task.sleep(for: limit)
+            cancel(with: .goingAway, reason: nil)
+        }
+        defer { alarm.cancel() }
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
+            sendPing { error in if let error { done.resume(throwing: error) } else { done.resume() } }
+        }
     }
 }

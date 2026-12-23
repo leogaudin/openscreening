@@ -7,6 +7,7 @@
 
 {$DOMAIN} {
 	reverse_proxy relay:8080 {
+		header_up CF-Connecting-IP {remote_host}
 		flush_interval -1
 	}
 }

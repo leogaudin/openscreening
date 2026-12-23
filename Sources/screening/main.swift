@@ -24,7 +24,7 @@ Storage, from the environment:
   S3_SESSION_TOKEN, only for temporary keys
 
 Relay for --from-this-mac, from the environment:
-  RELAY_URL, and RELAY_SECRET to use the same credit again (43 characters)
+  RELAY_URL, RELAY_KEY if the relay has one, and RELAY_SECRET to use the same account again (43 characters)
 """
 
 struct Stop: Error { var text: String }
@@ -111,7 +111,7 @@ func run() async throws {
 
 func relay(_ environment: [String: String]) throws -> Relay {
     guard let address = environment["RELAY_URL"].flatMap(URL.init(string:)) else { throw Stop(text: "Set RELAY_URL first") }
-    return Relay(address: address, secret: environment["RELAY_SECRET"] ?? Relay.newSecret())
+    return Relay(address: address, secret: environment["RELAY_SECRET"] ?? Relay.newSecret(), key: environment["RELAY_KEY"])
 }
 
 /// Ctrl-C ends the work instead of the program, so that everything is cleaned up.

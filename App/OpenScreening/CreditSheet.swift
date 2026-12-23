@@ -15,15 +15,15 @@ struct CreditSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(cinema.account.map { $0.balance.credit + " left" } ?? "Credit").font(.system(size: 28, weight: .bold)).tracking(-0.6).contentTransition(.numericText())
+                Text(cinema.account?.left.map { $0.credit + " left" } ?? "Credit").font(.system(size: 28, weight: .bold)).tracking(-0.6).contentTransition(.numericText())
                 if let why = cinema.account?.blocked {
                     Text("The relay doesn't show films from this Mac any more: \(why)").foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true)
-                } else if let account = cinema.account {
-                    Text(account.balance > 0 ? "Enough for about \(max(1, Int(Double(account.balance) / Self.viewing))) viewings of a 10-minute film." : "Viewers can't open your films until you add credit.")
-                        .foregroundStyle(account.balance > 0 ? Palette.quiet : Palette.bad)
+                } else if let left = cinema.account?.left {
+                    Text(left > 0 ? "Enough for about \(max(1, Int(Double(left) / Self.viewing))) viewings of a 10-minute film." : "Viewers can't open your films right now.")
+                        .foregroundStyle(left > 0 ? Palette.quiet : Palette.bad)
                 }
             }
-            Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing. It can't open private films. What it sends to viewers uses up your credit. Credit never expires.")
+            Text("Films on this Mac reach your viewers through our relay. It passes them on and keeps nothing. It can't open private films. What it sends to viewers uses up your credit.\(allowance)")
                 .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
                 if let products, !products.isEmpty {
@@ -37,33 +37,38 @@ struct CreditSheet: View {
                     }
                 } else if products == nil {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(10)
-                } else {
+                } else if cinema.account?.apple != nil {
                     Text("Credit can't be bought right now.").font(.system(size: 13)).foregroundStyle(Palette.quiet)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            if let shop = cinema.account?.shop { Link(destination: shop) { Label("Get more credit", systemImage: "arrow.up.right") }.buttonStyle(Primary()) }
             if let trouble { Text(trouble).font(.system(size: 13)).foregroundStyle(Palette.bad).fixedSize(horizontal: false, vertical: true) }
             HStack {
-                Text("Your own storage needs no credit.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
-                Button("Connect storage") { cinema.isBuying = false; cinema.isSettingUp = true }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.bulbText)
+                Text("No credit needed:").font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                Button("Connect storage") { cinema.sheet = .storage }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.bulbText)
+                Text("or").font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                Button("Use your own relay") { cinema.sheet = .relay }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.bulbText)
                 Spacer()
-                Button("Done") { cinema.isBuying = false }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)
+                Button("Done") { cinema.sheet = nil }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)
             }
         }
         .padding(28).frame(width: 480).background(Palette.wall).foregroundStyle(Palette.ink)
-        .animation(.smooth, value: cinema.account?.balance)
+        .animation(.smooth, value: cinema.account?.left)
         .task {
             guard let relay = cinema.relay else { return }
             do {
                 let account = try await relay.account()
                 cinema.account = account
-                products = try await Product.products(for: account.products.keys).sorted { $0.price < $1.price }
+                products = try await Product.products(for: Array((account.apple?.products ?? [:]).keys)).sorted { $0.price < $1.price }
             } catch {
                 products = products ?? []
                 trouble = error.localizedDescription
             }
         }
     }
+
+    private var allowance: String { cinema.account?.free.map { $0 > 0 ? " You get \($0.formatted()) GB for free every 30 days." : "" } ?? "" }
 
     private func buy(_ product: Product) {
         isBuying = true

@@ -10,7 +10,7 @@ page:       ## Put the player page together from web/
 	@python3 web/build.py
 
 check-page: page ## Fail if the player page was not rebuilt after a change
-	@git diff --exit-code --stat -- Sources/ScreeningKit/Resources/player.html
+	@git diff --exit-code --stat -- Sources/ScreeningKit/Resources/player.html relay/src/player.html
 
 project:    ## Generate the Xcode project (needs XcodeGen)
 	@cd App && xcodegen generate --quiet
@@ -19,10 +19,10 @@ test:       ## Run the tests
 	@swift test
 
 test-relay: ## Test the relay (needs Node 24)
-	@cd relay && node --test
+	@cd relay && npm ci --silent && npm test
 
 relay:      ## Run a relay on this Mac, at http://localhost:8080
-	@cd relay && FREE_GB_A_DAY=100000 node main.mjs
+	@cd relay && npm ci --silent && npm start
 
 build: project ## Build the app
 	@cd App && xcodebuild build -project OpenScreening.xcodeproj -scheme OpenScreening -configuration Release \

@@ -7,42 +7,86 @@ open. When a browser opens a link, the relay asks the Mac over that connection, 
 Mac  ── locked film ──▶  relay  ── locked film ──▶  browser
 ```
 
-- **It keeps nothing.** No film, no film's name, no viewer's address. Only how much credit each Mac has left.
+- **It keeps nothing.** No film, no film's name, no viewer's address. Only how much credit each account has left, if it counts.
 - **It can't watch a private film.** The key is in the part of the link that browsers don't send, or locked with a password.
   A film for anyone has its key on the page, for the relay as for everybody else.
 - **It shows only our page.** A Mac only fills in data, so nobody can use the relay to host a page of their own.
 
-It is Node 24 without any package: `relay.mjs` passes films on, `ledger.mjs` counts credit, `apple.mjs` checks purchases.
+The relay that comes with the app is this program with other settings. There is no second version.
 
-## Run your own
+## Run your own on Cloudflare
 
-You need a small server with Docker, and a domain that points to it.
+You need a free Cloudflare account and [Node](https://nodejs.org). No server and no domain.
 
 ```sh
 git clone https://github.com/leogaudin/openscreening.git && cd openscreening/relay
-DOMAIN=relay.example.com docker compose up -d --build
+npx wrangler@4 deploy                   # signs you in, and prints the address of your relay
+npx wrangler@4 secret put ACCESS_KEY    # a long password of your choice
 ```
 
-Then tell the app: `defaults write org.leogaudin.openscreening relay https://relay.example.com`
+Then open **Relay** in the app and enter the address and the key.
 
-| Setting | Meaning | Default |
-|---|---|---|
-| `DOMAIN` | The address of the relay. Its certificate comes by itself | |
-| `FREE_GB` | Credit for every new Mac | 5 |
-| `FREE_GB_A_DAY` | The most that is given away in a day, to all new Macs together | 200 |
-| `PRODUCTS` | Credit that can be bought, by App Store product: `{"org.example.credit.100": 100}` | none |
-| `TAKES_SANDBOX` | `1` accepts Apple's test purchases | off |
+The free plan is enough for about 300 viewings of a 10-minute film a day. After that films stop until the next day, and
+nothing is charged. The paid plan starts at $5 a month. Traffic costs nothing on either.
 
-Traffic is all that costs: 1 GB for a viewer is 1 GB in and 1 GB out. Many hosts only charge what goes out.
+In Spain, some providers block Cloudflare addresses during football matches. Viewers there may not reach the relay then.
 
-## Look after it
+## Run your own on a server
+
+The same program runs in Cloudflare's [open-source runtime](https://github.com/cloudflare/workerd). You need Docker, and a
+domain that points to the server.
 
 ```sh
-docker compose exec relay node main.mjs status                 # credit given, bought and used
-docker compose exec relay node main.mjs credit <name> 100      # give a Mac 100 GB
-docker compose exec relay node main.mjs block <name> <why>     # stop a Mac; its owner sees why
+DOMAIN=relay.example.com ACCESS_KEY=a-long-password docker compose up -d --build
 ```
 
-A Mac's name is the first part of its links. The balances are in the volume `credit`: back it up.
+Without `compose.yml` it is a container that listens on port 8080 and keeps its data in `/relay/data`. Run only one of it.
 
-For refunds, enter `https://<DOMAIN>/v1/apple` as the server for App Store notifications (version 2).
+## Settings
+
+Set them with `npx wrangler@4 secret put <name>`, or in the environment of the container.
+
+| Setting | Meaning | Without it |
+|---|---|---|
+| `ACCESS_KEY` | Only Macs with this key can use the relay | Nobody can, unless `OPEN_TO` is set |
+| `OPEN_TO` | `anyone` lets every Mac use the relay | |
+| `FREE_GB` | Counts what passes. Every account gets this much for free for 30 days, then again. `0` gives nothing away | Nothing is counted, and there is no limit |
+| `FREE_GB_A_DAY` | The most that is given away in a day, to all accounts together | 200 |
+| `ADMIN_KEY` | Opens the commands below | They are off |
+| `SHOP` | Where people get more credit. `{account}` becomes the name of their account | The app shows no shop |
+
+## Credit
+
+Credit is a list of entries for each account: so many GB, until a date or for good. What ends first is used first. A
+subscription, a pack, a yearly plan or a gift are all the same to the relay. Only the entries differ, so any shop can sell it.
+
+```sh
+relay=https://relay.example.com/v1/accounts/<account>; key="authorization: Bearer <ADMIN_KEY>"
+
+curl -H "$key" $relay                                                                            # what is left
+curl -H "$key" -X PUT $relay/credit -d '{"ref": "order 1207", "gb": 500}'                        # 500 GB for good
+curl -H "$key" -X PUT $relay/credit -d '{"ref": "plan 2027-01", "gb": 1000, "until": "2027-02-01"}'  # a month of a plan
+curl -H "$key" -X DELETE "$relay/credit?ref=order%201207"                                        # takes back what is left of it
+curl -H "$key" -X PUT $relay/blocked -d '{"why": "Court order 12/2027"}'                         # stops an account; its owner sees why
+```
+
+An account is the first part of its links. `ref` is the reason for the entry. The same one counts only once, so a shop can
+send it again when it isn't sure.
+
+**App Store.** `APPLE_PRODUCTS` is the credit in GB by product, for example `{"org.example.credit.500": 500}`, and
+`APPLE_BUNDLE` is the identifier of the app. The relay checks Apple's signature itself. For refunds, enter
+`https://<relay>/v1/shops/apple` as the server for App Store notifications (version 2). `APPLE_SANDBOX=1` also takes test
+purchases.
+
+Another shop is one more file in `src/shops`.
+
+## How it works
+
+| File | |
+|---|---|
+| `src/relay.js` | Reads the address, checks the keys and builds the page |
+| `src/account.js` | One object for each account: the lines of its Macs, waiting viewers, credit. It sleeps while nobody watches |
+| `src/credit.js` | The entries, and the limit on what is given away |
+| `src/shops/` | Turns a purchase into an entry |
+
+`npm start` runs it on this computer, and `npm test` tests it. Both use Cloudflare's runtime and need no account.
