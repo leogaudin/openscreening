@@ -4,6 +4,8 @@ import Security
 /// One film in the library. Its secrets are in the keychain, never in this file.
 public struct Film: Codable, Sendable, Identifiable, Equatable {
     public enum Kind: String, Codable, Sendable, CaseIterable { case link, password, open }
+    /// Where viewers get it from: this Mac, through the relay, or a storage.
+    public enum Place: String, Codable, Sendable { case mac, storage }
 
     public var id: UUID
     public var slug: String
@@ -13,6 +15,9 @@ public struct Film: Codable, Sendable, Identifiable, Equatable {
     public var bytes: Int
     public var page: URL
     public var added: Date
+    public var place = Place.storage
+    /// The key behind the password. The password itself is kept nowhere.
+    var lock: Lock?
 }
 
 public protocol Secrets: Sendable {
@@ -53,6 +58,34 @@ public struct Keychain: Secrets {
     public func remove(_ name: String) { SecItemDelete(query(name) as CFDictionary) }
 }
 
+/// Forgets everything when the program ends.
+public final class ShortMemory: Secrets, @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [String: Data] = [:]
+    public init() {}
+    public func save(_ data: Data, for name: String) { lock.withLock { kept[name] = data } }
+    public func load(_ name: String) -> Data? { lock.withLock { kept[name] } }
+    public func remove(_ name: String) { lock.withLock { kept[name] = nil } }
+}
+
+/// A file as viewers get it, and how to read a part of it.
+public struct Shelved: Sendable {
+    public var size: Int
+    public var read: @Sendable (Range<Int>) throws -> Data
+}
+
+public enum LibraryError: LocalizedError {
+    case noStorage, needsStorage, badRange
+
+    public var errorDescription: String? {
+        switch self {
+        case .noStorage: "Connect the storage of this film first."
+        case .needsStorage: "A film that anyone can watch needs a storage of your own."
+        case .badRange: "This part of the file can't be read."
+        }
+    }
+}
+
 /// The films that have been put online from this Mac, and what is needed to change them later.
 public final class Library: @unchecked Sendable {
     private let folder: URL
@@ -70,13 +103,125 @@ public final class Library: @unchecked Sendable {
 
     public var films: [Film] { lock.withLock { list }.sorted { $0.added > $1.added } }
 
+    /// Remembers a film that is in a storage.
     public func add(_ ready: Prepared, access: Access, page: URL) throws -> Film {
-        let film = Film(id: UUID(), slug: ready.slug, title: ready.details.title, kind: access.kind, duration: ready.details.duration,
-                        bytes: ready.bytes, page: page, added: Date())
+        try add(ready, door: Door(access, vault: ready.vault), page: page, place: .storage)
+    }
+
+    /// Shows a film from this Mac: its locked files move into the library.
+    public func host(_ ready: Prepared, access: Access, page: URL) throws -> Film {
+        let door = try Door(access, vault: ready.vault), shelf = shelf(ready.slug)
+        try FileManager.default.createDirectory(at: shelf, withIntermediateDirectories: true)
+        try write(ready, door: door)
+        for r in ready.details.renditions { try FileManager.default.moveItem(at: ready.folder.appending(path: r.file), to: shelf.appending(path: r.file)) }
+        return try add(ready, door: door, page: page, place: .mac)
+    }
+
+    private func add(_ ready: Prepared, door: Door, page: URL, place: Film.Place) throws -> Film {
+        var film = Film(id: UUID(), slug: ready.slug, title: ready.details.title, kind: .link, duration: ready.details.duration,
+                        bytes: ready.bytes, page: page, added: Date(), place: place)
+        film.door = door
         try secrets.save(ready.vault.master, for: film.id.uuidString)
         try JSONEncoder().encode(ready.details).write(to: details(film), options: .atomic)
         try change { $0.append(film) }
         return film
+    }
+
+    // MARK: Films shown from this Mac
+
+    private static let page = "film.json"
+    private func shelf(_ slug: String) -> URL { folder.appending(path: slug + ".files") }
+
+    private func write(_ film: Prepared, door: Door) throws {
+        if case .open = door { throw LibraryError.needsStorage }
+        try Studio.sealed(film, door: door).write(to: shelf(film.slug).appending(path: Self.page), options: .atomic)
+    }
+
+    /// Finds what a viewer asks for. Only films that are shown from this Mac are here, and only locked.
+    public func find(_ file: String, of slug: String) -> Shelved? {
+        guard let film = films.first(where: { $0.slug == slug && $0.place == .mac }), file.wholeMatch(of: /[a-z0-9][a-z0-9-]*(\.[a-z]+)?/) != nil else { return nil }
+        let url = shelf(slug).appending(path: file)
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize else { return nil }
+        let read: @Sendable (Range<Int>) throws -> Data = { range in
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            try handle.seek(toOffset: UInt64(range.lowerBound))
+            guard let data = try handle.read(upToCount: range.count), data.count == range.count else { throw LibraryError.badRange }
+            return data
+        }
+        guard file.hasPrefix(Download.prefix) else { return Shelved(size: size, read: read) }
+        // Downloads lie here as they are, and are locked on their way out, one whole chunk at a time.
+        guard let master = secrets.load(film.id.uuidString), let vault = try? Vault(master: master) else { return nil }
+        let sealedSize = Download.sealedSize(size)
+        return Shelved(size: sealedSize) { range in
+            let (index, rest) = range.lowerBound.quotientAndRemainder(dividingBy: Download.sealed)
+            guard rest == 0, range.upperBound == min(range.lowerBound + Download.sealed, sealedSize) else { throw LibraryError.badRange }
+            let start = index * Download.chunk
+            return try vault.sealChunk(read(start..<min(start + Download.chunk, size)), of: file, at: index)
+        }
+    }
+
+    // MARK: Downloads
+
+    public func downloads(_ film: Film) -> [Download] { (try? read(film).downloads) ?? [] }
+
+    /// Offers a file next to the film. On this Mac it is a copy that shares its space with the original where the disk can do that.
+    public func offer(_ file: URL, with film: Film, on storage: Storage?, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Film {
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let download = Download(id: Download.prefix + Studio.tail(), name: file.lastPathComponent, size: size)
+        if film.place == .mac {
+            try FileManager.default.copyItem(at: file, to: shelf(film.slug).appending(path: download.id))
+        } else {
+            guard let storage else { throw LibraryError.noStorage }
+            let ready = try prepared(film), locked = URL.temporaryDirectory.appending(path: "screening-" + download.id)
+            defer { try? FileManager.default.removeItem(at: locked) }
+            try Self.lock(file, download, with: ready.vault, into: locked)
+            let total = Double(max(Download.sealedSize(size), 1)), sent = Sent()
+            try await storage.put(file: locked, key: "\(film.slug).files/\(download.id)", type: "application/octet-stream") { progress(Double(sent.add($0)) / total) }
+        }
+        return try await edit(film, on: storage) { $0.downloads.append(download) }
+    }
+
+    public func withdraw(_ download: Download, from film: Film, on storage: Storage?) async throws -> Film {
+        let new = try await edit(film, on: storage) { $0.downloads.removeAll { $0.id == download.id } }
+        if film.place == .mac { try FileManager.default.removeItem(at: shelf(film.slug).appending(path: download.id)) }
+        else { try await storage?.delete("\(film.slug).files/\(download.id)") }
+        return new
+    }
+
+    private static func lock(_ file: URL, _ download: Download, with vault: Vault, into locked: URL) throws {
+        FileManager.default.createFile(atPath: locked.path, contents: nil)
+        let source = try FileHandle(forReadingFrom: file), target = try FileHandle(forWritingTo: locked)
+        defer { try? source.close(); try? target.close() }
+        for index in 0..<download.chunks {
+            try autoreleasepool {
+                let data = try source.read(upToCount: Download.chunk) ?? Data()
+                try target.write(contentsOf: vault.sealChunk(data, of: download.id, at: index))
+            }
+        }
+    }
+
+    /// Changes what the page says about a film. Who can watch stays as it is.
+    private func edit(_ film: Film, on storage: Storage?, _ edit: (inout Details) -> Void) async throws -> Film {
+        var ready = try prepared(film)
+        edit(&ready.details)
+        try await publish(ready, door: film.door, place: film.place, on: storage)
+        try JSONEncoder().encode(ready.details).write(to: details(film), options: .atomic)
+        var new = film
+        new.bytes = ready.bytes + ready.details.downloads.reduce(0) { $0 + $1.size }
+        try replace(new)
+        return new
+    }
+
+    private func publish(_ film: Prepared, door: Door, place: Film.Place, on storage: Storage?) async throws {
+        if place == .mac { return try write(film, door: door) }
+        guard let storage else { throw LibraryError.noStorage }
+        try await Studio.publish(film, door: door, to: storage)
+    }
+
+    private func prepared(_ film: Film) throws -> Prepared {
+        guard let master = secrets.load(film.id.uuidString) else { throw VaultError.badKey }
+        return Prepared(slug: film.slug, folder: folder, vault: try Vault(master: master), details: try read(film))
     }
 
     /// The full link, with the secret part when the film needs one.
@@ -99,28 +244,32 @@ public final class Library: @unchecked Sendable {
     }
 
     /// Writes a new page for a film that is already online. The video files stay as they are.
-    public func change(_ film: Film, access: Access, on storage: Storage) async throws -> Film {
-        guard let master = secrets.load(film.id.uuidString) else { throw VaultError.badKey }
-        let ready = Prepared(slug: film.slug, folder: folder, vault: try Vault(master: master), details: try read(film))
-        _ = try await Studio.publish(ready, access: access, to: storage)
+    public func change(_ film: Film, access: Access, on storage: Storage?) async throws -> Film {
+        let ready = try prepared(film)
         var new = film
-        new.kind = access.kind
-        try change { list in list = list.map { $0.id == film.id ? new : $0 } }
+        new.door = try Door(access, vault: ready.vault)
+        try await publish(ready, door: new.door, place: film.place, on: storage)
+        try replace(new)
         return new
     }
 
     /// Takes the film offline, page first, then forgets it.
-    public func remove(_ film: Film, from storage: Storage) async throws {
-        try await storage.delete(film.slug)
-        for key in try await storage.list(film.slug + ".files/").keys { try await storage.delete(key) }
+    public func remove(_ film: Film, from storage: Storage?) async throws {
+        if film.place == .storage {
+            guard let storage else { throw LibraryError.noStorage }
+            try await storage.delete(film.slug)
+            for key in try await storage.list(film.slug + ".files/").keys { try await storage.delete(key) }
+        }
         try change { $0.removeAll { $0.id == film.id } }
-        for file in [details(film), notesFile(film)] { try? FileManager.default.removeItem(at: file) }
+        for file in [details(film), notesFile(film), shelf(film.slug)] { try? FileManager.default.removeItem(at: file) }
         secrets.remove(film.id.uuidString)
     }
 
     private func notesFile(_ film: Film) -> URL { folder.appending(path: film.id.uuidString + ".notes.json") }
     private func details(_ film: Film) -> URL { folder.appending(path: film.id.uuidString + ".json") }
     private func read(_ film: Film) throws -> Details { try JSONDecoder().decode(Details.self, from: Data(contentsOf: details(film))) }
+
+    private func replace(_ film: Film) throws { try change { list in list = list.map { $0.id == film.id ? film : $0 } } }
 
     private func change(_ edit: (inout [Film]) -> Void) throws {
         try lock.withLock {
@@ -132,14 +281,23 @@ public final class Library: @unchecked Sendable {
     }
 }
 
-extension Access {
-    public var kind: Film.Kind {
-        switch self {
-        case .open: .open
-        case .link: .link
-        case .password: .password
+extension Film {
+    var door: Door {
+        get { kind == .open ? .open : lock.map(Door.lock) ?? .link }
+        set {
+            switch newValue {
+            case .open: (kind, lock) = (.open, nil)
+            case .link: (kind, lock) = (.link, nil)
+            case .lock(let new): (kind, lock) = (.password, new)
+            }
         }
     }
+}
+
+private final class Sent: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes = 0
+    func add(_ n: Int) -> Int { lock.withLock { bytes += n; return bytes } }
 }
 
 extension Storage {

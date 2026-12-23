@@ -12,21 +12,13 @@ import SwiftUI
 /// Files are read from and written to the app's own temporary folder. Debug builds only.
 @MainActor
 enum Debug {
-    final class Memory: Secrets, @unchecked Sendable {
-        private let lock = NSLock()
-        private var kept: [String: Data] = [:]
-        func save(_ data: Data, for name: String) { lock.withLock { kept[name] = data } }
-        func load(_ name: String) -> Data? { lock.withLock { kept[name] } }
-        func remove(_ name: String) { lock.withLock { kept[name] = nil } }
-    }
-
     private static let temporary = URL(fileURLWithPath: NSTemporaryDirectory())
 
     /// A library that never touches the real one or the keychain.
     static func cinema() throws -> Cinema? {
         guard let stage = UserDefaults.standard.string(forKey: "debugStage") else { return nil }
         let folder = temporary.appending(path: "debug-library-\(UUID().uuidString)")
-        let secrets = Memory()
+        let secrets = ShortMemory()
         let cinema = try Cinema(folder: folder, secrets: secrets)
         if stage != "empty" {
             let e = ProcessInfo.processInfo.environment

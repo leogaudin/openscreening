@@ -13,6 +13,8 @@ Usage: screening <film> [options]
                         Without either, the film opens only with the full link
   --notes               Viewers can write notes about moments and send them to you
   --4k                  Also offer 4K, when the film has it
+  --download <file>     A file that viewers can save (repeat for more)
+  --from-this-mac       Show the film straight from this Mac until you press Ctrl-C, without a storage
   --out <folder>        Only convert and encrypt into this folder, upload nothing
 
   --check               Test the storage and stop
@@ -20,6 +22,9 @@ Usage: screening <film> [options]
 Storage, from the environment:
   S3_ENDPOINT  S3_REGION  S3_BUCKET  S3_ACCESS_KEY  S3_SECRET_KEY  PUBLIC_URL
   S3_SESSION_TOKEN, only for temporary keys
+
+Relay for --from-this-mac, from the environment:
+  RELAY_URL, and RELAY_SECRET to use the same credit again (43 characters)
 """
 
 struct Stop: Error { var text: String }
@@ -28,6 +33,7 @@ func run() async throws {
     var args = CommandLine.arguments.dropFirst()
     var film: URL?, out: URL?
     var title: String?, by = "", note = "", captions: [Captions] = [], access = Access.link, ladder = Ladder.standard, asksForNotes = false
+    var downloads: [URL] = [], isFromThisMac = false
     while let a = args.popFirst() {
         func value() throws -> String {
             guard let v = args.popFirst() else { throw Stop(text: "\(a) needs a value") }
@@ -46,6 +52,8 @@ func run() async throws {
         case "--check":
             try await Storage(environment: ProcessInfo.processInfo.environment).check()
             return print("Viewers can reach this storage.")
+        case "--download": downloads.append(URL(filePath: try value()))
+        case "--from-this-mac": isFromThisMac = true
         case "--out": out = URL(filePath: try value())
         case _ where a.hasPrefix("-"): throw Stop(text: "unknown option \(a)\n\n\(help)")
         default: film = URL(filePath: a)
@@ -55,7 +63,9 @@ func run() async throws {
 
     let folder = out ?? URL.temporaryDirectory.appending(path: "screening-\(UUID().uuidString)")
     defer { if out == nil { try? FileManager.default.removeItem(at: folder) } }
-    let storage = out == nil ? try Storage(environment: ProcessInfo.processInfo.environment) : nil
+    let environment = ProcessInfo.processInfo.environment
+    let storage = out == nil && !isFromThisMac ? try Storage(environment: environment) : nil
+    let relay = isFromThisMac ? try relay(environment) : nil
 
     let shown = Progress()
     let began = ContinuousClock.now
@@ -66,6 +76,19 @@ func run() async throws {
     shown.end("Converted \(Int(ready.details.duration)) s of film in \(took.formatted(.number.precision(.fractionLength(1)))) s: "
         + "\(ready.details.renditions.count) qualities, \(ready.bytes.formatted(.byteCount(style: .file)))")
 
+    // A library for as long as the program runs.
+    let library = try Library(folder: folder.appending(path: "library"), secrets: ShortMemory())
+    if let relay {
+        var film = try library.host(ready, access: access, page: relay.page(ready.slug, of: try await relay.account()))
+        for file in downloads { film = try await library.offer(file, with: film, on: nil) }
+        // Written at once: `print` would keep it back until the end when a script is reading.
+        FileHandle.standardOutput.write(Data((library.link(film).absoluteString + "\n").utf8))
+        return await untilInterrupted {
+            await relay.run(find: library.find, state: { state in
+                if case .offline(let why) = state { FileHandle.standardError.write(Data("Offline: \(why)\n".utf8)) }
+            })
+        }
+    }
     guard let storage else {
         let (html, fragment) = try Studio.page(ready, access: access)
         let page = folder.appending(path: "\(ready.slug).html")
@@ -78,8 +101,28 @@ func run() async throws {
         return print(page.lastPathComponent + (fragment.map { "#" + $0 } ?? ""))
     }
     let link = try await Studio.upload(ready, access: access, to: storage) { shown.show("Uploading", $0) }
+    if !downloads.isEmpty {
+        var film = try library.add(ready, access: access, page: storage.link(ready.slug))
+        for file in downloads { film = try await library.offer(file, with: film, on: storage) { shown.show("Uploading \(file.lastPathComponent)", $0) } }
+    }
     shown.end("Uploaded")
     print(link.absoluteString)
+}
+
+func relay(_ environment: [String: String]) throws -> Relay {
+    guard let address = environment["RELAY_URL"].flatMap(URL.init(string:)) else { throw Stop(text: "Set RELAY_URL first") }
+    return Relay(address: address, secret: environment["RELAY_SECRET"] ?? Relay.newSecret())
+}
+
+/// Ctrl-C ends the work instead of the program, so that everything is cleaned up.
+func untilInterrupted(_ work: @escaping @Sendable () async -> Void) async {
+    let task = Task { await work() }
+    signal(SIGINT, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: SIGINT)
+    source.setEventHandler { task.cancel() }
+    source.resume()
+    await task.value
+    source.cancel()
 }
 
 final class Progress: @unchecked Sendable {

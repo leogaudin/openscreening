@@ -22,6 +22,7 @@ public struct Vault: Sendable {
     public let master: Data
     let video: Data
     let details: SymmetricKey
+    let downloads: SymmetricKey
 
     public init(master: Data = Vault.random(32)) throws {
         guard master.count == 32 else { throw VaultError.badKey }
@@ -32,6 +33,7 @@ public struct Vault: Sendable {
         }
         video = derive("openscreening video v1", 16).withUnsafeBytes { Data($0) }
         details = derive("openscreening details v1", 32)
+        downloads = derive("openscreening downloads v1", 32)
     }
 
     public static func random(_ count: Int) -> Data {
@@ -80,6 +82,11 @@ public struct Vault: Sendable {
     public func openDetails(_ data: Data) throws -> Data {
         try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: details)
     }
+
+    /// Each chunk is tied to its file and its place, so that nobody can swap them.
+    public func sealChunk(_ data: Data, of file: String, at index: Int) throws -> Data {
+        try AES.GCM.seal(data, using: downloads, authenticating: Data("\(file) \(index)".utf8)).combined!
+    }
 }
 
 /// The master key, locked with a password. Safe to store next to the film.
@@ -119,6 +126,19 @@ public struct Lock: Codable, Sendable, Equatable {
         }
         guard status == kCCSuccess else { throw VaultError.failed(status) }
         return SymmetricKey(data: out)
+    }
+}
+
+/// How the key of a film travels: what is left of `Access` once the password has done its work.
+enum Door: Sendable {
+    case open, link, lock(Lock)
+
+    init(_ access: Access, vault: Vault) throws {
+        switch access {
+        case .open: self = .open
+        case .link: self = .link
+        case .password(let password): self = .lock(try Lock(master: vault.master, password: password))
+        }
     }
 }
 

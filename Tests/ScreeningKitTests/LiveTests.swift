@@ -36,7 +36,7 @@ private let environment = ProcessInfo.processInfo.environment
         #expect(try await modified(keys[1]) != nil)
 
         // The same film in the library: change who can watch, then take it offline.
-        let library = try Library(folder: folder.appending(path: "library"), secrets: LibraryTests.Memory())
+        let library = try Library(folder: folder.appending(path: "library"), secrets: ShortMemory())
         let online = try library.add(ready, access: .link, page: storage.link(ready.slug))
         try await Task.sleep(for: .seconds(1.5))
         let changed = try await library.change(online, access: .password("four short words"), on: storage)

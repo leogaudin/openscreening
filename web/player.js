@@ -21,6 +21,7 @@ async function open(master) {
   const key = await crypto.subtle.deriveKey(use("openscreening details v1"), base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   const details = JSON.parse(new TextDecoder().decode(await openBox(key, bytes(film.details))));
   details.key = new Uint8Array(await crypto.subtle.deriveBits(use("openscreening video v1"), base, 128));
+  details.downloadKey = await crypto.subtle.deriveKey(use("openscreening downloads v1"), base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
   return details;
 }
 
@@ -42,6 +43,70 @@ function playlist(details) {
     lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${r.peak},AVERAGE-BANDWIDTH=${r.average},CODECS="${r.codecs}",RESOLUTION=${r.width}x${r.height}`, blob(media.join("\n"), "application/vnd.apple.mpegurl"));
   });
   return blob(lines.join("\n"), "application/vnd.apple.mpegurl");
+}
+
+// ---- Downloads. Files come in locked chunks, which are opened here. Must match Download in Film.swift.
+
+const CHUNK = 4 * 2 ** 20, EXTRA = 28;
+
+async function fetchChunk(details, file, i) {
+  const count = Math.ceil(file.size / CHUNK), start = i * (CHUNK + EXTRA), end = Math.min(start + CHUNK + EXTRA, file.size + count * EXTRA);
+  for (let wait = 1; ; wait *= 2) {
+    try {
+      const res = await fetch(film.files + "/" + file.id, { headers: { range: `bytes=${start}-${end - 1}` }, cache: "no-store" });
+      if (res.status !== 206) throw new Error("status " + res.status);
+      const box = new Uint8Array(await res.arrayBuffer());
+      return await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.slice(0, 12), additionalData: text.encode(`${file.id} ${i}`) }, details.downloadKey, box.slice(12));
+    } catch (e) {
+      if (wait > 16) throw e;
+      await new Promise((r) => setTimeout(r, wait * 1000));
+    }
+  }
+}
+
+async function save(details, file, report) {
+  const count = Math.ceil(file.size / CHUNK), pieces = [];
+  // Chrome and Edge can write straight to the disk. Elsewhere the browser holds the pieces until the file is complete.
+  const target = await window.showSaveFilePicker?.({ suggestedName: file.name }).then((f) => f.createWritable());
+  let next = 0, done = 0;
+  report(0);
+  const work = async () => {
+    for (let i = next++; i < count; i = next++) {
+      const data = await fetchChunk(details, file, i);
+      target ? await target.write({ type: "write", position: i * CHUNK, data }) : (pieces[i] = new Blob([data]));
+      report(++done / count);
+    }
+  };
+  try { await Promise.all([work(), work(), work()]); } catch (e) { next = count; await target?.abort(); throw e; }
+  if (target) return target.close();
+  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob(pieces)), download: file.name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+const sizeText = (n) => { const i = Math.min(4, Math.floor(Math.log10(Math.max(n, 1)) / 3)), v = n / 1000 ** i; return (i && v < 10 ? v.toFixed(1) : Math.round(v)) + " " + ["bytes", "KB", "MB", "GB", "TB"][i]; };
+
+function downloadButton(details, file) {
+  const row = document.createElement("li"), button = document.createElement("button"), name = document.createElement("b"), state = document.createElement("small");
+  name.textContent = file.name;
+  state.textContent = sizeText(file.size);
+  button.innerHTML = $("i-save").innerHTML;
+  button.append(name, state);
+  button.setAttribute("aria-label", `Download ${file.name}, ${sizeText(file.size)}`);
+  button.onclick = async () => {
+    if (button.ariaBusy === "true") return;
+    button.ariaBusy = "true";
+    try {
+      await save(details, file, (share) => { button.style.setProperty("--share", share); state.textContent = Math.floor(share * 100) + " %"; });
+      state.textContent = "Saved";
+    } catch (e) {
+      state.textContent = e.name === "AbortError" ? sizeText(file.size) : "Failed. Try again";
+    }
+    button.style.setProperty("--share", 0);
+    button.ariaBusy = "false";
+  };
+  row.append(button);
+  return row;
 }
 
 // ---- Player
@@ -128,6 +193,7 @@ function show(details) {
   document.title = details.title;
   $("title").textContent = details.title;
   $("by").textContent = [details.by, details.note].filter(Boolean).join("\n");
+  $("downloads").replaceChildren(...details.downloads.map((file) => downloadButton(details, file)));
   root.style.setProperty("--shape", details.width / details.height);
   const poster = `url(${blob(bytes(details.poster), "image/jpeg")})`;
   $("poster").style.backgroundImage = $("glow").style.backgroundImage = poster;

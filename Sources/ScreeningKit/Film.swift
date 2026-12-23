@@ -35,6 +35,23 @@ public struct Details: Codable, Sendable, Equatable {
     public var poster: Data
     public var captions: [Captions]
     public var renditions: [Rendition]
+    public var downloads: [Download] = []
+}
+
+/// A file that viewers can save. It is locked in chunks, so that the browser can open it piece by piece.
+public struct Download: Codable, Sendable, Equatable, Identifiable {
+    /// Also the file's name next to the video.
+    public var id: String
+    public var name: String
+    public var size: Int
+
+    /// Must match player.js. A nonce and a tag come with every chunk.
+    static let chunk = 4 << 20, sealed = chunk + 28
+    static let prefix = "d-"
+
+    var chunks: Int { Self.chunks(size) }
+    static func chunks(_ size: Int) -> Int { (size + chunk - 1) / chunk }
+    static func sealedSize(_ size: Int) -> Int { size + chunks(size) * (sealed - chunk) }
 }
 
 /// What the page says in the clear.
@@ -84,26 +101,33 @@ public struct Studio: Sendable {
 
     /// The page and the secret part of the link, if there is one. `address` is where the page will be, for link previews.
     public static func page(_ film: Prepared, access: Access, address: URL? = nil) throws -> (html: Data, fragment: String?) {
-        let sealed = try film.vault.sealDetails(JSONEncoder().encode(film.details))
-        var envelope = Envelope(files: film.slug + ".files", details: sealed)
-        var fragment: String?
-        switch access {
+        let html = try page(film, door: Door(access, vault: film.vault), address: address)
+        return (html, access == .link ? film.vault.master.base64URL : nil)
+    }
+
+    static func page(_ film: Prepared, door: Door, address: URL?) throws -> Data {
+        let json = String(decoding: try sealed(film, door: door), as: UTF8.self)
+        let template = try String(contentsOf: Bundle.module.url(forResource: "player", withExtension: "html")!, encoding: .utf8)
+        let head = head(film, door: door, address: address)
+        return Data(template.replacing(/%(HEAD|FILM)%/) { $0.1 == "HEAD" ? head : json }.utf8)
+    }
+
+    /// The film's part of the page, as JSON.
+    static func sealed(_ film: Prepared, door: Door) throws -> Data {
+        var envelope = Envelope(files: film.slug + ".files", details: try film.vault.sealDetails(JSONEncoder().encode(film.details)))
+        switch door {
         case .open: envelope.key = film.vault.master
-        case .link: fragment = film.vault.master.base64URL
-        case .password(let password): envelope.lock = try Lock(master: film.vault.master, password: password)
+        case .link: break
+        case .lock(let lock): envelope.lock = lock
         }
         let coder = JSONEncoder()
         coder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let json = String(decoding: try coder.encode(envelope), as: UTF8.self)
-        let template = try String(contentsOf: Bundle.module.url(forResource: "player", withExtension: "html")!, encoding: .utf8)
-        let head = head(film, access: access, address: address)
-        let html = template.replacing(/%(HEAD|FILM)%/) { $0.1 == "HEAD" ? head : json }
-        return (Data(html.utf8), fragment)
+        return try coder.encode(envelope)
     }
 
     /// Only an open film shows its name and cover to search engines and chat apps.
-    private static func head(_ film: Prepared, access: Access, address: URL?) -> String {
-        guard access == .open else { return "<title>Private screening</title>\n<meta name=\"robots\" content=\"noindex\">" }
+    private static func head(_ film: Prepared, door: Door, address: URL?) -> String {
+        guard case .open = door else { return "<title>Private screening</title>\n<meta name=\"robots\" content=\"noindex\">" }
         let title = escape(film.details.title)
         var lines = ["<title>\(title)</title>", "<meta property=\"og:title\" content=\"\(title)\">", "<meta property=\"og:type\" content=\"video.other\">"]
         if !film.details.note.isEmpty { lines.append("<meta property=\"og:description\" content=\"\(escape(film.details.note))\">") }
@@ -115,12 +139,12 @@ public struct Studio: Sendable {
     }
 
     /// Puts the page online, or replaces it. The cover is a file of its own only while everyone may watch.
-    static func publish(_ film: Prepared, access: Access, to storage: Storage) async throws -> String? {
-        let (html, fragment) = try page(film, access: access, address: storage.link(film.slug))
-        if access == .open { try await storage.put(film.details.poster, key: film.coverKey, type: "image/jpeg", cache: "no-cache") }
+    static func publish(_ film: Prepared, door: Door, to storage: Storage) async throws {
+        let html = try page(film, door: door, address: storage.link(film.slug))
+        let isOpen = if case .open = door { true } else { false }
+        if isOpen { try await storage.put(film.details.poster, key: film.coverKey, type: "image/jpeg", cache: "no-cache") }
         try await storage.put(try gzip(html), key: film.slug, type: "text/html; charset=utf-8", cache: "no-cache", gzip: true)
-        if access != .open { try await storage.delete(film.coverKey) }
-        return fragment
+        if !isOpen { try await storage.delete(film.coverKey) }
     }
 
     /// Files that arrived in an earlier try are not sent again.
@@ -139,18 +163,21 @@ public struct Studio: Sendable {
             }
         }
         // The page goes last: a link never leads to a film that is still on its way.
-        let fragment = try await publish(film, access: access, to: storage)
+        try await publish(film, door: Door(access, vault: film.vault), to: storage)
         let link = storage.link(film.slug)
-        return fragment.map { URL(string: link.absoluteString + "#" + $0)! } ?? link
+        return access == .link ? URL(string: link.absoluteString + "#" + film.vault.master.base64URL)! : link
     }
 
     /// A readable name with enough randomness that nobody finds the film by guessing.
     static func slug(_ title: String) -> String {
         let words = title.applyingTransform(.toLatin, reverse: false)?.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) ?? ""
         let name = words.split { !$0.isASCII || !($0.isLetter || $0.isNumber) }.prefix(6).joined(separator: "-")
+        return name.isEmpty ? tail() : "\(name)-\(tail())"
+    }
+
+    static func tail() -> String {
         let alphabet = Array("abcdefghjkmnpqrstuvwxyz23456789")
-        let tail = String((0..<12).map { _ in alphabet.randomElement()! })
-        return name.isEmpty ? tail : "\(name)-\(tail)"
+        return String((0..<12).map { _ in alphabet.randomElement()! })
     }
 
     static func escape(_ s: String) -> String {

@@ -164,16 +164,8 @@ private func note(at second: Int) throws -> CMSampleBuffer {
 }
 
 @Suite struct LibraryTests {
-    final class Memory: Secrets, @unchecked Sendable {
-        private let lock = NSLock()
-        private var kept: [String: Data] = [:]
-        func save(_ data: Data, for name: String) { lock.withLock { kept[name] = data } }
-        func load(_ name: String) -> Data? { lock.withLock { kept[name] } }
-        func remove(_ name: String) { lock.withLock { kept[name] = nil } }
-    }
-
     @Test func remembersFilmsButKeepsKeysOutOfTheFile() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), secrets = Memory()
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), secrets = ShortMemory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let vault = try Vault()
         let details = Details(title: "A", by: "", note: "", duration: 1, width: 16, height: 9, frameRate: 25, asksForNotes: true, poster: Data([1]), captions: [], renditions: [])
@@ -192,6 +184,6 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try Data("[{".utf8).write(to: folder.appending(path: "library.json"))
-        #expect(throws: (any Error).self) { try Library(folder: folder, secrets: Memory()) }
+        #expect(throws: (any Error).self) { try Library(folder: folder, secrets: ShortMemory()) }
     }
 }
