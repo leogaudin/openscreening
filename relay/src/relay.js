@@ -111,15 +111,9 @@ async function sell({ name, ref, bytes, until = null, isVoid }, env, here) {
   return describe(owner, owner === name ? state : await accountOf(env, owner).state(), env, here);
 }
 
-/** Brings a plan, and what is left of it, to the account `to`, or to where it has moved before. Returns the name of its owner. */
+/** Brings a plan to the account `to`, or to where it has moved before. Returns the name of its owner. */
 function move({ name, ref }, to, env) {
-  const plan = planOf(ref), work = (async () => {
-    const taken = await accountOf(env, name).take(plan, to), { from, entries } = taken;
-    if (!(to = taken.to)) return name;
-    if (from && from !== to) entries.push(...(await accountOf(env, from).take(plan, to)).entries);
-    await accountOf(env, to).receive(plan, entries);
-    return to;
-  })();
+  const work = accountOf(env, name).move(planOf(ref), name, to);
   // Whoever asked may hang up halfway: the credit still has to arrive.
   waitUntil(work);
   return work;

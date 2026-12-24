@@ -309,8 +309,14 @@ test("a plan from Apple moves to another account, once", async () => {
   await notice("DID_RENEW", month("201", 60)); await notice("DID_RENEW", month("201", 60));
   assert.deepEqual([await left(next), await all()], [24.997, 29.997]);
   // Many moves at the same time make no credit.
-  await Promise.all(Array.from({ length: 30 }, (_, i) => restore([old, next, third][i % 3], first)));
-  assert.equal(await all(), 29.997);
+  for (let round = 0; round < 8; round++) {
+    await Promise.all(Array.from({ length: 30 }, (_, i) => restore([old, next, third][(i + round) % 3], first)));
+    assert.equal(await all(), 29.997);
+    // One of them has the plan, and all of its credit. The others have their free 5 GB, or nothing.
+    const credit = await Promise.all([old, next, third].map(async (p) => { const { seller, left } = await p.account(); return seller ? left / GB : 0; }));
+    assert.equal(credit.filter(Boolean).length, 1);
+    assert.ok(Math.max(...credit) > 19.99);
+  }
   await restore(third, first);
   assert.equal((await third.account()).seller, "apple");
   assert.equal((await old.account()).seller ?? (await next.account()).seller, null);
@@ -335,12 +341,10 @@ test("a deleted account leaves nothing to use, and no way to count a receipt aga
   const p = await shared.person(), day = 864e5, sale = (transactionId) => apple.sign({ bundleId: "app", productId: "ten", transactionId, originalTransactionId: "300", environment: "Production", appAccountToken: p.apple.token, expiresDate: Date.now() + 30 * day });
   const buy = (transaction) => shared.json("POST", "/v1/shops/apple", {}, { transaction }), remove = async (who) => (await call(shared.base, "DELETE", "/v1/account", { headers: who.signed })).statusCode;
   assert.equal((await buy(sale("300"))).left, 15 * GB);
-  let isClosed = false;
   const { line } = await p.mac(library);
-  line.onclose = () => (isClosed = true);
   assert.equal((await shared.get(`/${p.name}/${FILM}`)).statusCode, 200);
   assert.equal(await remove(p), 204);
-  await until(() => isClosed);
+  await until(() => line.readyState !== WebSocket.OPEN);
   assert.equal((await shared.get(`/${p.name}/${FILM}`)).statusCode, 404);
   assert.equal((await shared.manage("GET", p.name)).status, 404);
   assert.equal((await buy(sale("300"))).status, 404);

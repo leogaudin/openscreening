@@ -11,6 +11,7 @@ export class Account extends DurableObject {
   questions = new Map();
   viewers = { until: 0, bytes: new Map() };
   heard = 0;
+  moving = Promise.resolve();
 
   constructor(ctx, env) {
     super(ctx, env);
@@ -64,12 +65,26 @@ export class Account extends DurableObject {
   /** A plan can move to another account. The one that bought it always knows where it is, because shops only know that one. */
   #newOwner(plan) { return this.kept.get("moved " + plan) ?? null; }
 
-  /** Hands a plan over to `to`, or to where it has moved before. Without either it stays, and `to` is null. */
-  take(plan, to) {
-    const from = this.#newOwner(plan);
-    if (!(to ??= from)) return { from, to, entries: [] };
+  /**
+   * Brings a plan that `home`, this account, has bought to the account `to`, or to where it has moved before. Returns the name of its owner.
+   * One move waits for the other: two that cross would leave credit behind on the way.
+   */
+  move(plan, home, to) {
+    const work = this.moving.then(async () => {
+      const from = this.#newOwner(plan), at = (name) => (name === home ? this : this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName(name)));
+      if (!(to ??= from)) return home;
+      const entries = this.give(plan, to);
+      if (from && from !== to) entries.push(...(await at(from).give(plan, to)));
+      await at(to).receive(plan, entries);
+      return to;
+    });
+    this.moving = work.catch(() => {});
+    return work;
+  }
+
+  give(plan, to) {
     this.kept.put("moved " + plan, to);
-    return { from, to, entries: this.credit.take(plan) };
+    return this.credit.take(plan);
   }
 
   receive(plan, entries) {
