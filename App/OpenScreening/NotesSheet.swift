@@ -57,10 +57,10 @@ struct NotesSheet: View {
             if let trouble { Text(trouble).font(.system(size: 13)).foregroundStyle(Palette.bad) }
             HStack(spacing: 10) {
                 Button("Markers for DaVinci Resolve") {
-                    export = Export(file: TextFile(text: Note.resolve(notes, title: film.title, rate: library.frameRate(film))), type: UTType(filenameExtension: "edl") ?? .plainText, name: film.title + " notes")
+                    save(as: UTType(filenameExtension: "edl") ?? .plainText) { try Note.resolve(notes, title: film.title, rate: $0) }
                 }
                 Button("Spreadsheet") {
-                    export = Export(file: TextFile(text: Note.csv(notes, rate: library.frameRate(film))), type: .commaSeparatedText, name: film.title + " notes")
+                    save(as: .commaSeparatedText) { try Note.csv(notes, rate: $0) }
                 }
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -72,6 +72,10 @@ struct NotesSheet: View {
                       contentType: export?.type ?? .plainText, defaultFilename: export?.name) {
             if case .failure(let error) = $0 { trouble = error.localizedDescription }
         }
+    }
+
+    private func save(as type: UTType, _ write: (_ rate: Double) throws -> String) {
+        do { export = Export(file: TextFile(text: try write(library.frameRate(film))), type: type, name: film.title + " notes") } catch { trouble = error.localizedDescription }
     }
 
     private func paste() {

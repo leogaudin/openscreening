@@ -31,7 +31,7 @@ struct Composer: View {
                         HStack {
                             Text(facts(current)).font(.system(size: 12)).foregroundStyle(Palette.quiet)
                             Spacer()
-                            if Ladder.size(width: current.info.width, height: current.info.height) > 1080 {
+                            if current.info.size > 1080 {
                                 Toggle("Offer 4K", isOn: draft.isUltra).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)).tint(Palette.bulb)
                             }
                         }

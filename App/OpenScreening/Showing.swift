@@ -10,7 +10,7 @@ extension Cinema {
     static func relay(at address: URL, key: String?, in secrets: any Secrets) throws -> Relay {
         let name = account(at: address)
         if let kept = secrets.load(name) { return Relay(address: address, secret: String(decoding: kept, as: UTF8.self), key: key) }
-        let new = Relay.newSecret()
+        let new = try Relay.newSecret()
         try secrets.save(Data(new.utf8), for: name)
         return Relay(address: address, secret: new, key: key)
     }

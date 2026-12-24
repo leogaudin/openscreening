@@ -244,7 +244,7 @@ final class Cinema {
         } else {
             guard let storage else { throw LibraryError.noStorage }
             job = .uploading(0)
-            _ = try await Studio.upload(ready, access: draft.access, to: storage) { share in
+            try await Studio.upload(ready, access: draft.access, to: storage) { share in
                 Task { @MainActor in if case .uploading = self.job { self.job = .uploading(share) } }
             }
             film = try library.add(ready, access: draft.access, page: storage.link(ready.slug))
@@ -409,7 +409,7 @@ final class Cinema {
     }
 
     private func use(_ new: Relay?, _ account: RelayAccount?) throws {
-        if let new, let account { try library.move { new.page($0, of: account) } }
+        if let new, let account { try library.move(to: new.base(of: account)) }
         stopShowing()
         payment?.cancel()
         (relay, self.account, sheet, payment) = (new, account, nil, nil)

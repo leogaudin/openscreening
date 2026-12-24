@@ -54,7 +54,7 @@ enum Debug {
         switch stage {
         case "password": cinema.draft?.kind = .password
         case "converting": cinema.job = .converting(0.62)
-        case "failed": cinema.job = .failed(Storage.Failure(status: 403, code: "AccessDenied").localizedDescription)
+        case "failed": cinema.job = .failed("The access key may not write to this bucket.")
         case "storage", "credit", "relay", "account": cinema.sheet = Cinema.Sheet(rawValue: stage)
         case "paying":
             cinema.account = try? await cinema.relay?.account()
@@ -64,7 +64,7 @@ enum Debug {
         case "done":
             let slug = "the-long-way-home-7fk2mq9x"
             cinema.job = .done(Film(id: UUID(), slug: slug, title: cinema.draft?.title ?? "", kind: .open, duration: 60, bytes: 90_000_000,
-                                    page: URL(string: "https://films.example.com/\(slug)")!, added: Date()))
+                                    page: URL(string: "https://films.example.com/\(slug)")!, added: Date(), place: .storage))
         default: break
         }
         if defaults.bool(forKey: "debugStart") {
@@ -161,13 +161,13 @@ enum Debug {
     private static func fill(_ cinema: Cinema, from folder: URL) async {
         let clips = ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter { ["mp4", "mov"].contains($0.pathExtension) }
         for (i, clip) in clips.sorted(by: { $0.path > $1.path }).enumerated() {
-            guard let info = try? await Encoder.inspect(clip), let poster = try? await Studio.poster(clip, at: info.duration * 0.4), let vault = try? Vault() else { continue }
+            guard let info = try? await Encoder.inspect(clip), let poster = try? await Studio.poster(clip, at: info.duration * 0.4), let master = try? Studio.newKey() else { continue }
             let title = clip.deletingPathExtension().lastPathComponent.replacing(#/^\d+ /#, with: "")
             let bytes = Int(info.duration * 1_450_000)
             let rendition = Rendition(file: "1080.bin", width: 1920, height: 1080, codecs: "", peak: 0, average: 0, header: Data(), pieces: [.init(offset: 0, length: bytes, duration: info.duration)])
             let details = Details(title: title, by: "", note: "", duration: info.duration, width: info.width, height: info.height, frameRate: info.frameRate, asksForNotes: true, poster: poster, captions: [], renditions: [rendition])
             let kind: Access = [.link, .password("x"), .open][i % 3]
-            let ready = Prepared(slug: "demo-\(i)", folder: temporary, vault: vault, details: details), page = URL(string: "https://films.example.com/demo-\(i)")!
+            let ready = Prepared(slug: "demo-\(i)", folder: temporary, master: master, details: details), page = URL(string: "https://films.example.com/demo-\(i)")!
             if cinema.relay != nil, kind != .open {
                 try? Data().write(to: temporary.appending(path: rendition.file))
                 _ = try? cinema.library.host(ready, access: kind, page: page)
