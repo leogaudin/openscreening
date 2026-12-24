@@ -1,10 +1,10 @@
 # Terms
 
-*For the OpenScreening app and our relay. Last changed: [[date]].*
+*For the OpenScreening app and our relay. Last changed: 24 December 2026.*
 
 ## Who we are
 
-Léo Gaudin, [[address]], [[tax number]]. Write to us at [support@opencaptions.app](mailto:support@opencaptions.app).
+OpenScreening is made by Léo Gaudin. Write to us at [support@opencaptions.app](mailto:support@opencaptions.app).
 
 ## What you get
 

@@ -5,7 +5,7 @@
 """Puts the website together in site/out:
 
     uv run site/build.py --draft
-    uv run site/build.py --site https://example.com                    before the app is out: no buttons to get it, and no terms
+    uv run site/build.py --site https://example.com                    before the app is out: no buttons to get it
     uv run site/build.py --site https://example.com --app-store https://apps.apple.com/app/id… --dmg App/Build/dmg/OpenScreening-1.0.dmg
 
 The final website has no open ends: with [[something to fill in]] left in a text, there is none.
@@ -28,12 +28,11 @@ shutil.copy(here / "style.css", out)
 ways = [(given.dmg or given.draft) and ("OpenScreening.dmg", "Download for Mac"), (given.app_store or given.draft) and (given.app_store, "Mac App Store")]
 buttons = "".join(f'<a class="button{" second" * (i > 0)}" href="{link}">{text}</a>' for i, (link, text) in enumerate(filter(None, ways)))
 how = '<a class="button{}" href="#how">See how it works</a>'
-words = {"FIRST": '<a class="button" href="#get">Get it for Mac</a>' + how.format(" second"), "LAST": "Show your film today", "GET": buttons,
-         "TERMS": '<a href="terms">Terms</a>'} if ways[0] or ways[1] else \
-        {"FIRST": how.format("") + '<a class="button second" href="#get">Coming soon</a>', "LAST": "Coming to the Mac App Store", "GET": "", "TERMS": ""}
+words = {"FIRST": '<a class="button" href="#get">Get it for Mac</a>' + how.format(" second"), "LAST": "Show your film today", "GET": buttons} if ways[0] or ways[1] else \
+        {"FIRST": how.format("") + '<a class="button second" href="#get">Coming soon</a>', "LAST": "Coming to the Mac App Store", "GET": ""}
 pages = {"index": (here / "index.html").read_text()}
 for word, text in {**words, "SITE": given.site.rstrip("/")}.items(): pages["index"] = pages["index"].replace(f"%{word}%", text)
-texts = {"privacy": here.parent / "PRIVACY.md", "support": here / "support.md"} | ({"terms": here / "terms.md"} if words["TERMS"] else {})
+texts = {"privacy": here.parent / "PRIVACY.md", "support": here / "support.md", "terms": here / "terms.md"}
 for name, source in texts.items():
     text = source.read_text()
     title = re.match(r"# (.+)", text)[1]
