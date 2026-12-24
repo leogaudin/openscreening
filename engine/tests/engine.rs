@@ -2,6 +2,7 @@ use openscreening::captions::{Captions, web_vtt};
 use openscreening::film::{Access, Details, Door, Download, Piece, Prepared, Rendition, appeal, gzip, slug};
 use openscreening::ladder::{self, FilmInfo};
 use openscreening::library::{Film, Kind, Library, Place, Plan, Secrets};
+use openscreening::mp4::Cutter;
 use openscreening::notes::{self, Note};
 use openscreening::storage::{Step, Storage, listing, tag, trouble};
 use openscreening::vault::{Lock, Vault};
@@ -206,6 +207,24 @@ fn film(folder: &Folder) -> Prepared {
 fn a_rendition_knows_its_numbers() {
     let r = film(&Folder::new()).details.renditions.remove(0);
     assert_eq!((r.codecs.as_str(), r.peak, r.average, r.bytes()), ("avc1.640028,mp4a.40.2", 1600, 1333, 1000));
+}
+
+#[test]
+fn a_film_starts_with_short_pieces() {
+    let whole = |kind: &[u8], inside: &[u8]| [&(inside.len() as u32 + 8).to_be_bytes(), kind, inside].concat();
+    let numbers = |all: &[u32]| all.iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<_>>();
+    let media = [whole(b"mdhd", &numbers(&[0, 0, 0, 25, 0])), whole(b"hdlr", &[&[0; 8][..], b"vide"].concat())].concat();
+    let track = [whole(b"tkhd", &numbers(&[0, 0, 0, 1])), whole(b"mdia", &media)].concat();
+    // 25 pictures per second, in fragments of two seconds, and one second at the end.
+    let moov = whole(b"moov", &[whole(b"trak", &track), whole(b"mvex", &whole(b"trex", &numbers(&[0, 1, 1, 1])))].concat());
+    let part = |frames| whole(b"moof", &whole(b"traf", &[whole(b"tfhd", &numbers(&[0, 1])), whole(b"trun", &numbers(&[0, frames]))].concat()));
+    let film = [moov.clone(), part(50).repeat(7), part(25)].concat();
+
+    let mut cutter = Cutter::new(4.);
+    let mut pieces: Vec<_> = film.chunks(33).flat_map(|some| cutter.push(some)).collect();
+    pieces.extend(cutter.finish());
+    assert_eq!(pieces.iter().map(|(_, seconds)| *seconds).collect::<Vec<_>>(), [2., 2., 4., 4., 3.]);
+    assert_eq!([cutter.header, pieces.into_iter().flat_map(|(data, _)| data).collect()].concat(), film);
 }
 
 #[test]

@@ -105,7 +105,7 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         #expect(ready.details.renditions.count == 1 && r.width == 640 && r.height == 360)
         #expect(r.codecs.hasPrefix("avc1.64") && r.codecs.hasSuffix("mp4a.40.2"))
         #expect(abs(r.pieces.reduce(0) { $0 + $1.duration } - 9) < 0.1)
-        #expect(r.pieces.count >= 3 && r.pieces.allSatisfy { $0.duration > 0 })
+        #expect(r.pieces.map { $0.duration.rounded() } == [2, 2, 4, 1])
 
         // Nothing in the stored bytes looks like video.
         let stored = try Data(contentsOf: folder.appending(path: r.file))
@@ -132,7 +132,7 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         let opener = Opener(master: ready.master)
         for (i, p) in r.pieces.enumerated() {
             let piece = opener.piece(stored[p.offset..<(p.offset + p.length)], rendition: 0, piece: i)
-            #expect(piece.ranges(of: Data("traf".utf8)).count == 2, "piece \(i) of \(r.pieces.count), \(p.duration) s")
+            #expect(piece.ranges(of: Data("traf".utf8)).count == (p.duration > 2.1 ? 4 : 2), "piece \(i) of \(r.pieces.count), \(p.duration) s")
             film += piece
         }
         let back = folder.appending(path: "back.mp4")

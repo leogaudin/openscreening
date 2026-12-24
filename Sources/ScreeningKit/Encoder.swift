@@ -190,18 +190,21 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
     private let handle: FileHandle
     private let output: Ladder.Output
     private let master: Data
+    private let pieceLength: Double
     private var pieces: [Rendition.Piece] = []
+    private var piece = Data()
+    private var duration = 0.0
     private var offset = 0
     private var header = Data()
     private var failure: Error?
 
     init(_ output: Ladder.Output, index: Int, into folder: URL, frameRate: Double, pieceLength: Double, audio: Bool, master: Data) throws {
-        (self.output, self.index, self.master, file) = (output, index, master, folder.appending(path: "\(output.size).bin"))
+        (self.output, self.index, self.pieceLength, self.master, file) = (output, index, pieceLength, master, folder.appending(path: "\(output.size).bin"))
         FileManager.default.createFile(atPath: file.path, contents: nil)
         handle = try FileHandle(forWritingTo: file)
         writer = AVAssetWriter(contentType: .mpeg4Movie)
         writer.outputFileTypeProfile = .mpeg4AppleHLS
-        writer.preferredOutputSegmentInterval = CMTime(seconds: pieceLength, preferredTimescale: 600)
+        writer.preferredOutputSegmentInterval = CMTime(seconds: pieceLength / 2, preferredTimescale: 600)
         writer.initialSegmentStartTime = .zero
 
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -247,11 +250,19 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         }
         // Encoded sound can be a few milliseconds longer than the film. A piece with nothing else would stop the player.
         guard let duration = segmentReport?.trackReports.first(where: { $0.mediaType == .video })?.duration.seconds, duration > 0 else { return }
+        piece += data
+        self.duration += duration
+        // The first two pieces are half as long: a player shows nothing before it has a whole one. Must match Cutter in mp4.rs.
+        if pieces.count < 2 || self.duration + 0.01 >= pieceLength { seal() }
+    }
+
+    private func seal() {
         do {
-            let sealed = try Engine.bytes("sealPiece", ["master": master, "rendition": index, "piece": pieces.count], data)
+            let sealed = try Engine.bytes("sealPiece", ["master": master, "rendition": index, "piece": pieces.count], piece)
             try handle.write(contentsOf: sealed)
             pieces.append(.init(offset: offset, length: sealed.count, duration: duration))
             offset += sealed.count
+            (piece, duration) = (Data(), 0)
         } catch {
             failure = error
         }
@@ -259,6 +270,7 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
 
     func finish() async throws -> Rendition {
         await writer.finishWriting()
+        if failure == nil, !piece.isEmpty { seal() }
         try handle.close()
         if let failure { throw failure }
         guard writer.status == .completed, !pieces.isEmpty, !header.isEmpty else {
