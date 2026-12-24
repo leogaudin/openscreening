@@ -1,4 +1,4 @@
-//! The secrets of a film, all derived from one random 32-byte master key.
+//! The secrets of a film, all derived from one random 32-byte master key. Nothing is opened here: that is what the page does.
 
 use crate::system::{derive, random, system};
 use crate::{Error, Result, bytes};
@@ -49,17 +49,9 @@ impl Vault {
         seal(&self.details, data, b"")
     }
 
-    pub fn open_details(&self, sealed: &[u8]) -> Result<Vec<u8>> {
-        open(&self.details, sealed, b"").ok_or(Error::Encryption)
-    }
-
     /// Each chunk is tied to its file and its place, so that nobody can swap them.
     pub fn seal_chunk(&self, data: &[u8], file: &str, index: u64) -> Result<Vec<u8>> {
         seal(&self.downloads, data, format!("{file} {index}").as_bytes())
-    }
-
-    pub fn open_chunk(&self, sealed: &[u8], file: &str, index: u64) -> Result<Vec<u8>> {
-        open(&self.downloads, sealed, format!("{file} {index}").as_bytes()).ok_or(Error::Encryption)
     }
 }
 
@@ -68,11 +60,6 @@ fn seal(key: &[u8; 32], data: &[u8], about: &[u8]) -> Result<Vec<u8>> {
     let nonce: [u8; 12] = random();
     let sealed = system().gcm_seal(key, &nonce, data, about).ok_or(Error::Encryption)?;
     Ok([&nonce[..], &sealed].concat())
-}
-
-fn open(key: &[u8; 32], sealed: &[u8], about: &[u8]) -> Option<Vec<u8>> {
-    let (nonce, rest) = sealed.split_at_checked(12)?;
-    system().gcm_open(key, nonce.try_into().unwrap(), rest, about)
 }
 
 /// The master key, locked with a password. Safe to store next to the film.
@@ -91,10 +78,6 @@ impl Lock {
     pub fn new(master: &[u8; 32], password: &str, rounds: u32) -> Result<Self> {
         let salt: [u8; 16] = random();
         Ok(Self { rounds, salt: salt.to_vec(), sealed: seal(&Self::key(password, &salt, rounds), master, b"")? })
-    }
-
-    pub fn open(&self, password: &str) -> Result<Vec<u8>> {
-        open(&Self::key(password, &self.salt, self.rounds), &self.sealed, b"").ok_or(Error::WrongPassword)
     }
 
     /// The same letters give the same key, whichever keyboard typed them.

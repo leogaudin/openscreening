@@ -218,12 +218,7 @@ impl Prepared {
 
     /// What puts a new film into a storage. The page goes last: a link never leads to a film that is still on its way.
     pub fn upload(&self, door: &Door, address: &str) -> Result<Vec<Step>> {
-        let files = self.details.renditions.iter().map(|r| Step::PutFile {
-            key: format!("{}.files/{}", self.slug, r.file),
-            path: self.folder.join(&r.file),
-            size: r.bytes(),
-            temporary: false,
-        });
+        let files = self.details.renditions.iter().map(|r| Step::put_file(format!("{}.files/{}", self.slug, r.file), self.folder.join(&r.file), r.bytes(), false));
         Ok(files.chain(self.publish(door, address)?).collect())
     }
 }

@@ -28,7 +28,7 @@ typedef struct {
 } screening_secrets;
 
 /// Opens the library in a folder. The answer is its number, as JSON.
-screening_reply screening_open(const uint8_t *_Nonnull folder, size_t count, screening_secrets secrets);
+screening_reply screening_open(const uint8_t *_Nullable folder, size_t count, screening_secrets secrets);
 void screening_close(uint32_t library);
 
 /// The encryption of the system, for builds of the engine without its own. Results go to out, which is large enough.
@@ -43,8 +43,6 @@ typedef struct {
     size_t (*_Nonnull cbc_seal)(const uint8_t *_Nonnull key, const uint8_t *_Nonnull iv, const uint8_t *_Nonnull data, size_t count, uint8_t *_Nonnull out);
     /// AES-256-GCM with a nonce of 12 bytes: the ciphertext, then the tag.
     bool (*_Nonnull gcm_seal)(const uint8_t *_Nonnull key, const uint8_t *_Nonnull nonce, const uint8_t *_Nonnull data, size_t count,
-                              const uint8_t *_Nonnull about, size_t about_count, uint8_t *_Nonnull out);
-    bool (*_Nonnull gcm_open)(const uint8_t *_Nonnull key, const uint8_t *_Nonnull nonce, const uint8_t *_Nonnull sealed, size_t count,
                               const uint8_t *_Nonnull about, size_t about_count, uint8_t *_Nonnull out);
 } screening_system;
 

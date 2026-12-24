@@ -10,6 +10,35 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+/// Opens what the engine locked, the way the page does: a key for each purpose, then nonce, ciphertext and tag.
+fn open(master: &[u8], purpose: &str, sealed: &[u8], about: &str) -> Option<Vec<u8>> {
+    use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
+    struct Size;
+    impl KeyType for Size {
+        fn len(&self) -> usize {
+            32
+        }
+    }
+    let mut key = [0; 32];
+    Salt::new(HKDF_SHA256, &[]).extract(master).expand(&[purpose.as_bytes()], Size).unwrap().fill(&mut key).unwrap();
+    open_with(&key, sealed, about)
+}
+
+fn open_with(key: &[u8], sealed: &[u8], about: &str) -> Option<Vec<u8>> {
+    use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+    let (nonce, rest) = sealed.split_at_checked(12)?;
+    let (key, mut data) = (LessSafeKey::new(UnboundKey::new(&AES_256_GCM, key).unwrap()), rest.to_vec());
+    let length = key.open_in_place(Nonce::try_assume_unique_for_key(nonce).unwrap(), Aad::from(about.as_bytes()), &mut data).ok()?.len();
+    data.truncate(length);
+    Some(data)
+}
+
+fn open_chunk(master: &[u8], sealed: &[u8], file: &str, index: u64) -> Option<Vec<u8>> {
+    open(master, "openscreening downloads v1", sealed, &format!("{file} {index}"))
+}
+
+const DETAILS: &str = "openscreening details v1";
+
 /// A folder that goes away with the test.
 struct Folder(PathBuf);
 impl Folder {
@@ -50,10 +79,11 @@ fn locks_like_the_first_version() {
     let data = |name: &str| STANDARD.decode(made[name].as_str().unwrap()).unwrap();
     let (vault, text) = (Vault::new(&data("master")).unwrap(), data("text"));
     assert_eq!(vault.seal_piece(&text, 2, 300).unwrap(), data("piece"));
-    assert_eq!(vault.open_details(&data("details")).unwrap(), text);
-    assert_eq!(vault.open_chunk(&data("chunk"), "d-abc", 7).unwrap(), text);
+    assert_eq!(open(&vault.master, DETAILS, &data("details"), ""), Some(text.clone()));
+    assert_eq!(open_chunk(&vault.master, &data("chunk"), "d-abc", 7), Some(text));
     let lock: Lock = serde_json::from_value(made["lock"].clone()).unwrap();
-    assert_eq!(lock.open(made["password"].as_str().unwrap()).unwrap(), vault.master);
+    let key = Lock::key(made["password"].as_str().unwrap(), &lock.salt, lock.rounds);
+    assert_eq!(open_with(&key, &lock.sealed, "").unwrap(), vault.master);
     assert_eq!(base64_url(&vault.master), made["link"]);
 }
 
@@ -72,23 +102,24 @@ fn pieces_never_look_alike() {
 fn tampering_and_swapping_are_noticed() {
     let vault = Vault::default();
     let mut details = vault.seal_details(b"Secret title").unwrap();
-    assert_eq!(vault.open_details(&details).unwrap(), b"Secret title");
+    assert_eq!(open(&vault.master, DETAILS, &details, "").unwrap(), b"Secret title");
     details[20] ^= 1;
-    assert!(vault.open_details(&details).is_err() && vault.open_details(b"short").is_err());
+    assert_eq!(open(&vault.master, DETAILS, &details, ""), None);
     let chunk = vault.seal_chunk(&[1, 2, 3], "d-a", 0).unwrap();
-    assert_eq!(vault.open_chunk(&chunk, "d-a", 0).unwrap(), [1, 2, 3]);
-    assert!(vault.open_chunk(&chunk, "d-a", 1).is_err() && vault.open_chunk(&chunk, "d-b", 0).is_err());
+    assert_eq!(open_chunk(&vault.master, &chunk, "d-a", 0).unwrap(), [1, 2, 3]);
+    assert!(open_chunk(&vault.master, &chunk, "d-a", 1).is_none() && open_chunk(&vault.master, &chunk, "d-b", 0).is_none());
 }
 
 #[test]
 fn only_the_right_password_opens() {
     let vault = Vault::default();
     let lock = Lock::new(&vault.master, "café crème", 1000).unwrap();
+    let open = |password| open_with(&Lock::key(password, &lock.salt, 1000), &lock.sealed, "");
     // The same letters typed on another keyboard: e + combining accent.
     for password in ["café crème", "cafe\u{301} cre\u{300}me"] {
-        assert_eq!(lock.open(password).unwrap(), vault.master);
+        assert_eq!(open(password).unwrap(), vault.master);
     }
-    assert_eq!(lock.open("cafe creme"), Err(Error::WrongPassword));
+    assert_eq!(open("cafe creme"), None);
     const { assert!(Lock::ROUNDS >= 600_000) };
     // RFC 7914, section 11.
     let key: String = Lock::key("passwd", b"salt", 1).iter().map(|b| format!("{b:02x}")).collect();
@@ -302,7 +333,7 @@ fn downloads_are_locked_and_come_back_whole() {
         let chunks = (0..size.div_ceil(Download::CHUNK)).map(|i| {
             let start = i * Download::SEALED;
             let sealed = shelved.read(start..(start + Download::SEALED).min(shelved.size)).unwrap();
-            shelf.ready.vault.open_chunk(&sealed, &download.id, i).unwrap()
+            open_chunk(&shelf.ready.vault.master, &sealed, &download.id, i).unwrap()
         });
         assert!(chunks.flatten().eq(data));
         assert!(size == 0 || shelved.read(1..2) == Err(Error::BadRange));
@@ -339,9 +370,9 @@ fn a_film_in_a_storage_changes_there_first() {
     let file = shelf.folder.0.join("a.txt");
     std::fs::write(&file, "hello").unwrap();
     let offer = shelf.library.offer(&film.id, &file).unwrap();
-    let Step::PutFile { key, path, size: 33, temporary: true } = &offer.steps[0] else { panic!("{:?}", offer.steps[0]) };
+    let Step::PutFile { key, path, size: 33, temporary: true, .. } = &offer.steps[0] else { panic!("{:?}", offer.steps[0]) };
     let id = key.strip_prefix("abcdefgh2345.files/").unwrap();
-    assert_eq!(shelf.ready.vault.open_chunk(&std::fs::read(path).unwrap(), id, 0).unwrap(), b"hello");
+    assert_eq!(open_chunk(&shelf.ready.vault.master, &std::fs::read(path).unwrap(), id, 0).unwrap(), b"hello");
     std::fs::remove_file(path).unwrap();
     let id = id.to_owned();
     shelf.library.finish(offer.change).unwrap();

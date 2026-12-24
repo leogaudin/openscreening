@@ -22,10 +22,8 @@ use std::fmt;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
     BadKey,
-    WrongPassword,
     Encryption,
     BadRange,
-    NoStorage,
     NotCaptions,
     Unknown,
     Broken(String),
@@ -38,10 +36,8 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::BadKey => "badKey",
-            Self::WrongPassword => "wrongPassword",
             Self::Encryption => "encryption",
             Self::BadRange => "badRange",
-            Self::NoStorage => "noStorage",
             Self::NotCaptions => "notCaptions",
             Self::Unknown => "unknown",
             Self::Broken(_) => "broken",
@@ -54,10 +50,8 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
             Self::BadKey => "The key has the wrong length.",
-            Self::WrongPassword => "That password does not open this film.",
             Self::Encryption => "Encryption failed.",
             Self::BadRange => "This part of the file can't be read.",
-            Self::NoStorage => "Connect the storage of this film first.",
             Self::NotCaptions => "This is not an SRT or WebVTT file.",
             Self::Unknown => "This film is not in the library.",
             Self::Broken(what) | Self::File(what) => what,

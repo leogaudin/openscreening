@@ -15,7 +15,6 @@ pub trait System: Send + Sync {
     fn cbc_seal(&self, key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Option<Vec<u8>>;
     /// AES-256-GCM: the result is the ciphertext, then the tag.
     fn gcm_seal(&self, key: &[u8; 32], nonce: &[u8; 12], data: &[u8], about: &[u8]) -> Option<Vec<u8>>;
-    fn gcm_open(&self, key: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], about: &[u8]) -> Option<Vec<u8>>;
 }
 
 static SYSTEM: OnceLock<Box<dyn System>> = OnceLock::new();
@@ -51,8 +50,8 @@ pub(crate) fn derive(master: &[u8], purpose: &str) -> [u8; 32] {
 #[cfg(feature = "encryption")]
 mod own {
     use super::System;
-    use aes::cipher::{BlockModeEncrypt, KeyIvInit, block_padding::Pkcs7};
-    use ring::{aead, digest, hmac, pbkdf2, rand};
+    use aws_lc_rs::cipher::{AES_128, EncryptionContext, PaddedBlockEncryptingKey, UnboundCipherKey};
+    use aws_lc_rs::{aead, digest, hmac, iv, pbkdf2, rand};
     use std::num::NonZeroU32;
 
     pub struct Own;
@@ -63,7 +62,7 @@ mod own {
 
     impl System for Own {
         fn random(&self, out: &mut [u8]) {
-            rand::SecureRandom::fill(&rand::SystemRandom::new(), out).expect("the system has no random numbers");
+            rand::fill(out).expect("the system has no random numbers");
         }
         fn sha256(&self, data: &[u8]) -> [u8; 32] {
             digest::digest(&digest::SHA256, data).as_ref().try_into().unwrap()
@@ -77,17 +76,14 @@ mod own {
             out
         }
         fn cbc_seal(&self, key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Option<Vec<u8>> {
-            Some(cbc::Encryptor::<aes::Aes128>::new(key.into(), iv.into()).encrypt_padded_vec::<Pkcs7>(data))
+            let key = PaddedBlockEncryptingKey::cbc_pkcs7(UnboundCipherKey::new(&AES_128, key).ok()?).ok()?;
+            let mut out = data.to_vec();
+            key.less_safe_encrypt(&mut out, EncryptionContext::Iv128(iv::FixedLength::from(iv))).ok()?;
+            Some(out)
         }
         fn gcm_seal(&self, k: &[u8; 32], nonce: &[u8; 12], data: &[u8], about: &[u8]) -> Option<Vec<u8>> {
             let mut out = data.to_vec();
             key(k)?.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(*nonce), aead::Aad::from(about), &mut out).ok()?;
-            Some(out)
-        }
-        fn gcm_open(&self, k: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], about: &[u8]) -> Option<Vec<u8>> {
-            let mut out = sealed.to_vec();
-            let length = key(k)?.open_in_place(aead::Nonce::assume_unique_for_key(*nonce), aead::Aad::from(about), &mut out).ok()?.len();
-            out.truncate(length);
             Some(out)
         }
     }

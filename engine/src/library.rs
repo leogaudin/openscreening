@@ -74,7 +74,6 @@ pub trait Secrets: Send + Sync {
 }
 
 /// Changes to a film come in two halves: first the steps in its storage, if it is in one, and when they have worked, `finish`.
-#[derive(Serialize, Deserialize)]
 pub struct Plan {
     pub steps: Vec<Step>,
     pub change: Change,
@@ -278,7 +277,7 @@ impl Library {
             let _ = fs::remove_file(&locked);
             return Err(error);
         }
-        plan.steps.insert(0, Step::PutFile { key, path: locked, size: Download::sealed_size(download.size), temporary: true });
+        plan.steps.insert(0, Step::put_file(key, locked, Download::sealed_size(download.size), true));
         Ok(plan)
     }
 

@@ -2,7 +2,7 @@
 //! The engine signs the requests, the app sends them.
 
 use crate::system::{hex, system};
-use crate::{Error, bytes};
+use crate::{Error, Result, bytes};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ pub enum Step {
         body: Vec<u8>,
     },
     /// Large, and never changed again. A temporary file goes away afterwards, whether it worked or not.
-    PutFile { key: String, path: PathBuf, size: u64, temporary: bool },
+    PutFile { key: String, headers: BTreeMap<String, String>, path: PathBuf, size: u64, temporary: bool },
     Delete { key: String },
     DeleteAll { prefix: String },
 }
@@ -32,12 +32,10 @@ impl Step {
         Self::Put { key: key.into(), headers, body }
     }
 
-    /// For the files of a film: they never change, so everyone may keep them.
-    pub fn file_headers() -> BTreeMap<String, String> {
-        BTreeMap::from([
-            ("content-type".into(), "application/octet-stream".into()),
-            ("cache-control".into(), "public, max-age=31536000, immutable".into()),
-        ])
+    /// The files of a film never change, so everyone may keep them.
+    pub fn put_file(key: String, path: PathBuf, size: u64, temporary: bool) -> Self {
+        let headers = [("content-type", "application/octet-stream"), ("cache-control", "public, max-age=31536000, immutable")];
+        Self::PutFile { key, headers: headers.map(|(k, v)| (k.into(), v.into())).into(), path, size, temporary }
     }
 }
 
@@ -108,6 +106,37 @@ impl Storage {
         let signed = format!("AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={names}, Signature={}", self.access_key, hex(&signature));
         all.insert("authorization".into(), signed);
         Request { url: format!("{origin}{place}{}{query}", if query.is_empty() { "" } else { "?" }), headers: all }
+    }
+}
+
+/// How to see whether viewers can use a storage: put a small file there, read a part of it from its public address, and delete it.
+#[derive(Serialize)]
+pub struct Check {
+    pub put: Step,
+    pub link: String,
+    pub range: String,
+    pub delete: Step,
+}
+
+impl Storage {
+    pub fn check(&self) -> Result<Check> {
+        let host = self.public_base.split("://").nth(1).unwrap_or("").split(['/', ':']).next().unwrap_or("");
+        let is_here = host == "localhost" || host.ends_with(".localhost") || host == "127.0.0.1";
+        // Browsers only decrypt on a page that arrived safely.
+        if !self.public_base.starts_with("https://") && !is_here {
+            return Err(Error::Broken("The public address must start with https.".into()));
+        }
+        let key = format!("openscreening-check-{}", crate::film::tail());
+        let put = Step::put(&key, "text/plain", b"0123456789".to_vec(), false);
+        Ok(Check { put, link: self.link(&key), range: "bytes=2-4".into(), delete: Step::Delete { key } })
+    }
+}
+
+pub fn check_answer(status: u16, body: &[u8]) -> Result<()> {
+    match status {
+        206 if body == b"234" => Ok(()),
+        200..300 => Err(Error::Broken("The public address can't send parts of a file, which video needs.".into())),
+        _ => Err(Error::Broken(format!("The upload worked, but viewers can't reach it at the public address ({status})."))),
     }
 }
 

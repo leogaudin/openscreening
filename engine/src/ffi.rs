@@ -4,11 +4,11 @@
 use crate::captions::Captions;
 use crate::film::{self, Access, Details, Piece, Prepared, Rendition};
 use crate::ladder::{self, FilmInfo};
-use crate::library::{Change, Film, Library, Secrets};
+use crate::library::{Film, Library, Plan, Secrets};
 use crate::notes::{self, Note};
 use crate::relay::{self, Question};
 use crate::storage::{self, Storage};
-use crate::vault::{Lock, Vault};
+use crate::vault::Vault;
 use crate::{Error, Result, bytes, system, version};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -30,6 +30,7 @@ enum Call {
     },
     /// A film's key, new and random.
     NewMaster,
+    FrameSize { width: u32, height: u32 },
     Outputs { film: FilmInfo, ultra: bool },
     Bytes { film: FilmInfo, ultra: bool },
     Rendition { file: String, width: u32, height: u32, audio: bool, pieces: Vec<Piece> },
@@ -37,9 +38,7 @@ enum Call {
     Appeal,
     Slug { title: String },
     Captions { name: String, text: String },
-    Page { film: Parts, access: Access, address: Option<String> },
     Upload { film: Parts, access: Access, address: String },
-    OpenLock { lock: Lock, password: String },
 
     Films { library: u32 },
     Add { library: u32, film: Parts, access: Access, page: String },
@@ -53,7 +52,7 @@ enum Call {
     Offer { library: u32, id: String, file: PathBuf },
     Withdraw { library: u32, id: String, download: String },
     Remove { library: u32, id: String },
-    Finish { library: u32, change: Box<Change> },
+    Finish { library: u32, change: String },
     Notes { library: u32, film: Film },
     SaveNotes { library: u32, film: Film, notes: Vec<Note> },
 
@@ -63,6 +62,8 @@ enum Call {
 
     Sign { storage: Storage, method: String, key: String, query: BTreeMap<String, String>, headers: BTreeMap<String, String>, now: u64 },
     StorageLink { storage: Storage, key: String },
+    Check { storage: Storage },
+    CheckAnswer { status: u16 },
     Listing,
     Complete { tags: Vec<String> },
     Tag { name: String },
@@ -103,11 +104,17 @@ fn json(value: impl Serialize) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&value)?)
 }
 
+/// The change is a text, that the app gives back as it is.
+fn plan(plan: Plan) -> Result<Vec<u8>> {
+    json(serde_json::json!({ "steps": plan.steps, "change": serde_json::to_string(&plan.change)? }))
+}
+
 fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
     let text = || String::from_utf8_lossy(blob);
     match serde_json::from_slice(request)? {
         Call::SealPiece { master, rendition, piece } => Vault::new(&master)?.seal_piece(blob, rendition, piece),
         Call::NewMaster => Ok(system::random::<32>().to_vec()),
+        Call::FrameSize { width, height } => json(ladder::size(width, height)),
         Call::Outputs { film, ultra } => json(ladder::outputs(&film, ultra)),
         Call::Bytes { film, ultra } => json(ladder::bytes(&film, ultra)),
         Call::Rendition { file, width, height, audio, pieces } => json(Rendition::new(file, width, height, blob.to_vec(), audio, pieces)),
@@ -115,15 +122,10 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         Call::Appeal => json(film::appeal(blob)),
         Call::Slug { title } => json(film::slug(&title)),
         Call::Captions { name, text } => json(Captions::new(&name, &text)?),
-        Call::Page { film, access, address } => {
-            let film = Prepared::try_from(film)?;
-            Ok(film.page(&film::Door::new(&access, &film.vault)?, address.as_deref())?.into_bytes())
-        }
         Call::Upload { film, access, address } => {
             let film = Prepared::try_from(film)?;
             json(film.upload(&film::Door::new(&access, &film.vault)?, &address)?)
         }
-        Call::OpenLock { lock, password } => lock.open(&password),
 
         Call::Films { library: l } => json(library(l)?.films()),
         Call::Add { library: l, film, access, page } => json(library(l)?.add(&film.try_into()?, &access, &page)?),
@@ -133,11 +135,11 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         Call::Details { library: l, film } => json(library(l)?.details(&film)?),
         Call::Find { library: l, slug, file } => json(library(l)?.find(&file, &slug).map(|shelved| shelved.size)),
         Call::Read { library: l, slug, file, start, end } => library(l)?.find(&file, &slug).ok_or(Error::Unknown)?.read(start..end),
-        Call::OpenFor { library: l, id, access } => json(library(l)?.open_for(&id, &access)?),
-        Call::Offer { library: l, id, file } => json(library(l)?.offer(&id, &file)?),
-        Call::Withdraw { library: l, id, download } => json(library(l)?.withdraw(&id, &download)?),
-        Call::Remove { library: l, id } => json(library(l)?.remove(&id)?),
-        Call::Finish { library: l, change } => json(library(l)?.finish(*change)?),
+        Call::OpenFor { library: l, id, access } => plan(library(l)?.open_for(&id, &access)?),
+        Call::Offer { library: l, id, file } => plan(library(l)?.offer(&id, &file)?),
+        Call::Withdraw { library: l, id, download } => plan(library(l)?.withdraw(&id, &download)?),
+        Call::Remove { library: l, id } => plan(library(l)?.remove(&id)?),
+        Call::Finish { library: l, change } => json(library(l)?.finish(serde_json::from_str(&change)?)?),
         Call::Notes { library: l, film } => json(library(l)?.notes(&film)),
         Call::SaveNotes { library: l, film, notes } => json(library(l)?.save_notes(&film, &notes)?),
 
@@ -147,6 +149,8 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
 
         Call::Sign { storage, method, key, query, headers, now } => json(storage.sign(&method, &key, &query, &headers, blob, now)),
         Call::StorageLink { storage, key } => json(storage.link(&key)),
+        Call::Check { storage } => json(storage.check()?),
+        Call::CheckAnswer { status } => json(storage::check_answer(status, blob)?),
         Call::Listing => json(storage::listing(&text())),
         Call::Complete { tags } => Ok(storage::complete(&tags).into_bytes()),
         Call::Tag { name } => json(storage::tag(&name, &text())),
@@ -155,7 +159,7 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         Call::NewSecret => json(relay::new_secret()),
         Call::IsSecret { text } => json(relay::is_secret(&text)),
         Call::Answer { question, size } => {
-            json(question.answer(size).map(|(range, about)| (range.start, range.end, about)))
+            json(question.answer(size).map(|(part, range)| serde_json::json!({ "start": part.start, "end": part.end, "range": range })))
         }
         Call::RelayTrouble { status, code } => json(relay::trouble(status, &code).to_string()),
         Call::IsNewer { version, current } => json(version::is_newer(&version, &current)),
@@ -272,8 +276,6 @@ pub struct AppSystem {
     cbc_seal: extern "C" fn(key: *const u8, iv: *const u8, data: *const u8, count: usize, out: *mut u8) -> usize,
     /// `out` has room for the data and a tag of 16 bytes.
     gcm_seal: extern "C" fn(key: *const u8, nonce: *const u8, data: *const u8, count: usize, about: *const u8, about_count: usize, out: *mut u8) -> bool,
-    /// The input ends with the tag. `out` has room for the rest.
-    gcm_open: extern "C" fn(key: *const u8, nonce: *const u8, sealed: *const u8, count: usize, about: *const u8, about_count: usize, out: *mut u8) -> bool,
 }
 
 impl system::System for AppSystem {
@@ -304,10 +306,6 @@ impl system::System for AppSystem {
     fn gcm_seal(&self, key: &[u8; 32], nonce: &[u8; 12], data: &[u8], about: &[u8]) -> Option<Vec<u8>> {
         let mut out = vec![0; data.len() + 16];
         (self.gcm_seal)(key.as_ptr(), nonce.as_ptr(), data.as_ptr(), data.len(), about.as_ptr(), about.len(), out.as_mut_ptr()).then_some(out)
-    }
-    fn gcm_open(&self, key: &[u8; 32], nonce: &[u8; 12], sealed: &[u8], about: &[u8]) -> Option<Vec<u8>> {
-        let mut out = vec![0; sealed.len().checked_sub(16)?];
-        (self.gcm_open)(key.as_ptr(), nonce.as_ptr(), sealed.as_ptr(), sealed.len(), about.as_ptr(), about.len(), out.as_mut_ptr()).then_some(out)
     }
 }
 
