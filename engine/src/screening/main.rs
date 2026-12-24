@@ -186,9 +186,10 @@ impl Order {
         let ready = convert::prepare(&film, wishes, folder, |share| progress("Converting", share))?;
         let (count, megabytes) = (ready.details.renditions.len(), ready.bytes() as f64 / 1e6);
         done(&format!(
-            "Converted {:.0} s of film in {:.0} s: {count} qualities, {megabytes:.1} MB",
+            "Converted {:.0} s of film in {:.0} s: {count} {}, {megabytes:.1} MB",
             ready.details.duration,
-            began.elapsed().as_secs_f64()
+            began.elapsed().as_secs_f64(),
+            if count == 1 { "quality" } else { "qualities" }
         ));
         Ok(ready)
     }

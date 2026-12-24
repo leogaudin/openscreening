@@ -36,14 +36,15 @@ struct Source {
     audio: Vec<u64>,
     /// The frames per second to make, as a fraction.
     rate: (u64, u64),
-    is_hdr: bool,
+    /// Set for HDR: what the film does not say about its colours, as options for zscale.
+    hdr: Option<String>,
 }
 
 /// Converts and locks a film into `folder`.
 pub fn prepare(film: &Path, wishes: Wishes, folder: &Path, progress: impl Fn(f64) + Sync) -> Result<Prepared, Failure> {
     let source = inspect(film)?;
     let vault = Vault::default();
-    let tone = tone(source.is_hdr)?;
+    let tone = tone(source.hdr.as_deref())?;
     let renditions = convert(film, &source, &tone, wishes.ultra, &vault, folder, progress)?;
     let poster = cover(film, &source, &tone)?;
     let FilmInfo { duration, width, height, frame_rate, .. } = source.info;
@@ -110,20 +111,22 @@ fn inspect(film: &Path) -> Result<Source, Failure> {
     if info.width < 2 || info.height < 2 {
         return Err("This file has no video.".into());
     }
-    let is_hdr = matches!(video["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67"));
-    Ok(Source { info, video: video["index"].as_u64().unwrap_or(0), audio, rate, is_hdr })
+    let hdr = matches!(video["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67")).then(|| {
+        // Without these labels the film can't be converted. HDR nearly always has these.
+        let usual = [("color_primaries", ":pin=bt2020"), ("color_space", ":min=bt2020nc"), ("color_range", ":rin=tv")];
+        usual.iter().filter(|(label, _)| matches!(video[*label].as_str(), None | Some("unknown"))).map(|(_, option)| *option).collect()
+    });
+    Ok(Source { info, video: video["index"].as_u64().unwrap_or(0), audio, rate, hdr })
 }
 
 /// Brings HDR to what every browser shows.
-fn tone(is_hdr: bool) -> Result<String, Failure> {
-    if !is_hdr {
-        return Ok(String::new());
-    }
+fn tone(hdr: Option<&str>) -> Result<String, Failure> {
+    let Some(labels) = hdr else { return Ok(String::new()) };
     let filters = tool("ffmpeg").args(["-v", "quiet", "-filters"]).output().map_err(missing)?.stdout;
     if !String::from_utf8_lossy(&filters).contains(" zscale ") {
         return Err("This film is in HDR, and this ffmpeg can't convert it: it was built without zimg.".into());
     }
-    Ok("zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,".into())
+    Ok(format!("zscale=t=linear:npl=203{labels},format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,"))
 }
 
 /// ffmpeg, stopped when the work ends in any other way than by waiting for it.
@@ -220,7 +223,9 @@ fn convert(
         let why = if complaints.contains("Unknown encoder") {
             "This ffmpeg has no H.264 encoder (libx264)."
         } else {
-            complaints.lines().last().unwrap_or("")
+            // The first complaint is the cause, the others follow from it. It starts with the part of ffmpeg, in brackets.
+            let first = complaints.lines().next().unwrap_or("");
+            first.split_once("] ").map_or(first, |(_, why)| why)
         };
         return Err(format!("The film could not be converted. {why}").into());
     }
