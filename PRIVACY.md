@@ -27,4 +27,5 @@ There is no sign-up, no analytics, no advertising and no tracking.
 
 OpenScreening is open source (AGPL-3.0): everything stated here can be checked in the code.
 
-Questions about privacy: write to [support@opencaptions.app](mailto:support@opencaptions.app).
+OpenScreening is made by Léo Gaudin. Questions about privacy: write to
+[support@opencaptions.app](mailto:support@opencaptions.app).

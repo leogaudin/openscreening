@@ -8,6 +8,8 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/license-AGPL_v3-blue.svg)](LICENSE)
 
+[openscreening.app](https://openscreening.app)
+
 <img src="docs/films.png" alt="The app, with five films online" width="820">
 
 </div>
@@ -31,7 +33,7 @@ plays it in any current browser.
 
 ## What you need
 
-- An Apple silicon Mac with macOS 15 or later, or any computer with Linux for the [command line](docs/command-line.md).
+- An Apple silicon Mac with macOS 15 or later. The app is coming to the App Store; until then, [build it](#build-it). Or any computer with Linux for the [command line](docs/command-line.md).
 - One way to reach your viewers:
   - **From your Mac**, through a [relay](relay/README.md): a small server that passes the locked film on and keeps nothing.
     You can run your own for free.

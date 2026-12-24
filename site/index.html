@@ -8,6 +8,7 @@
 <meta property="og:title" content="Send a film with a link">
 <meta property="og:description" content="It plays in any browser, straight from your Mac.">
 <meta property="og:image" content="%SITE%/pictures/still.webp">
+<link rel="canonical" href="%SITE%/">
 <link rel="icon" href="pictures/icon.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -20,7 +21,7 @@
   <div class="words">
     <h1>Send a film with a link</h1>
     <p class="quiet">Drop it on the app. Your client watches in the browser, straight from your Mac.</p>
-    <div class="buttons"><a class="button" href="#get">Get it for Mac</a><a class="button second" href="#how">See how it works</a></div>
+    <div class="buttons">%FIRST%</div>
   </div>
   <div class="screen"><img src="pictures/still.webp" alt="A film on a cinema screen: dragons fly over ruins at sunset" width="1600" height="681"><span>Sintel</span><i></i></div>
   <svg class="seats" viewBox="0 0 1600 230" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
@@ -68,7 +69,7 @@
     <div><dt>Nothing but your film</dt><dd>No logo, no suggestions, no tracking.</dd></div>
     <div><dt>Captions</dt><dd>Add an SRT or VTT file.</dd></div>
     <div><dt>On your own site</dt><dd>Paste one line to embed the film.</dd></div>
-    <div><dt>Open source</dt><dd>Anyone can check how films are locked.</dd></div>
+    <div><dt>Open source</dt><dd>Anyone can check how films are locked, <a href="https://github.com/leogaudin/openscreening">on GitHub</a>.</dd></div>
   </dl>
 </div></section>
 
@@ -94,12 +95,12 @@
 </div></section>
 
 <section class="band last" id="get"><div class="wide">
-  <h2>Show your film today</h2>
+  <h2>%LAST%</h2>
   <div class="buttons" style="justify-content:center">%GET%</div>
   <p class="small" style="color:#a8a094">For Macs with Apple silicon and macOS 15 or later.</p>
 </div></section>
 </main>
 
-<footer><span>The pictures show Tears of Steel and Sintel, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</span><a href="support">Support</a><a href="terms">Terms</a><a href="privacy">Privacy</a></footer>
+<footer><span>The pictures show Tears of Steel and Sintel, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</span><a href="https://github.com/leogaudin/openscreening">Code</a><a href="support">Support</a>%TERMS%<a href="privacy">Privacy</a></footer>
 </body>
 </html>
