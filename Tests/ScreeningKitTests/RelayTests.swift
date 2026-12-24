@@ -1,3 +1,4 @@
+import CommonCrypto
 import CryptoKit
 import Foundation
 import Testing
@@ -7,12 +8,12 @@ private let details = Details(title: "Zanzibar 1964", by: "", note: "", duration
                               renditions: [Rendition(file: "1080.bin", width: 16, height: 9, codecs: "", peak: 1, average: 1, header: Data(), pieces: [.init(offset: 0, length: 1000, duration: 1)])])
 
 private struct Shelf {
-    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), video = Vault.random(1000)
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), video = Data((0..<1000).map { _ in UInt8.random(in: 0...255) })
     let library: Library, ready: Prepared
 
     init() throws {
         library = try Library(folder: folder.appending(path: "library"), secrets: ShortMemory())
-        ready = Prepared(slug: "abcdefgh2345", folder: folder, vault: try Vault(), details: details)
+        ready = Prepared(slug: "abcdefgh2345", folder: folder, master: try Studio.newKey(), details: details)
         try video.write(to: folder.appending(path: "1080.bin"))
     }
 
@@ -24,93 +25,82 @@ private struct Shelf {
         return (url, data)
     }
 
-    /// Opens a download the way the page does.
-    func open(_ download: Download, _ read: (Range<Int>) async throws -> Data) async throws -> Data {
-        var all = Data()
-        for i in 0..<download.chunks {
-            let start = i * Download.sealed
-            let box = try AES.GCM.SealedBox(combined: try await read(start..<min(start + Download.sealed, Download.sealedSize(download.size))))
-            all += try AES.GCM.open(box, using: ready.vault.downloads, authenticating: Data("\(download.id) \(i)".utf8))
+    /// Opens a download piece by piece, as the page does.
+    func open(_ download: Download, size: Int, _ read: (Range<Int>) async throws -> Data) async throws -> Data {
+        var all = Data(), at = 0, index = 0
+        while at < size {
+            let end = min(at + (4 << 20) + 28, size)
+            all += try Opener(master: ready.master).chunk(await read(at..<end), of: download.id, at: index)
+            (at, index) = (end, index + 1)
         }
         return all
+    }
+
+    func page() throws -> Page {
+        let page = try #require(library.find("film.json", of: ready.slug))
+        return try JSONDecoder().decode(Page.self, from: page.read(0..<page.size))
     }
 }
 
 @Suite struct RelayTests {
-    @Test func theShelfHasOnlyLockedFilesOfItsFilms() async throws {
+    @Test func aFilmCanBeShownMovedAndRemoved() async throws {
         let shelf = try Shelf(), film = try shelf.host(.link), library = shelf.library
         defer { try? FileManager.default.removeItem(at: shelf.folder) }
-        #expect(film.place == .mac && library.link(film).absoluteString == "https://relay.test/mac/abcdefgh2345#" + shelf.ready.vault.master.base64URL)
-        let page = try #require(library.find("film.json", of: film.slug)), text = String(decoding: try page.read(0..<page.size), as: UTF8.self)
-        #expect(text.contains("\"details\"") && !text.contains("Zanzibar") && !text.contains("\"key\""))
-        #expect(!text.contains(shelf.ready.vault.master.base64EncodedString()) && !text.contains(shelf.ready.vault.master.base64URL))
+        let secret = shelf.ready.master.base64EncodedString().replacing("+", with: "-").replacing("/", with: "_").replacing("=", with: "")
+        #expect(film.place == .mac && library.films == [film] && library.poster(film) == Data([1]))
+        #expect(library.link(film).absoluteString == "https://relay.test/mac/abcdefgh2345#" + secret)
         #expect(try library.find("1080.bin", of: film.slug)?.read(10..<20) == shelf.video[10..<20])
-        for (file, slug) in [("../library.json", film.slug), ("..", film.slug), (".hidden", film.slug), ("720.bin", film.slug), ("1080.bin", "other"), ("library.json", "")] {
-            #expect(library.find(file, of: slug) == nil, "\(file) \(slug)")
-        }
+        #expect(library.find("../library.json", of: film.slug) == nil && library.find("1080.bin", of: "other") == nil)
+        try library.move(to: URL(string: "https://own.test/me")!)
+        #expect(library.link(library.films[0]).absoluteString == "https://own.test/me/abcdefgh2345#" + secret)
+
+        // The next start of the app finds the same, but the keys are only in the keychain.
+        let again = try Library(folder: shelf.folder.appending(path: "library"), secrets: ShortMemory())
+        #expect(again.films == library.films && again.link(again.films[0]).fragment() == nil)
+        let notes = Note.parse("0:01 a")
+        try library.save(notes, for: film)
+        #expect(again.notes(film) == notes)
         try await library.remove(film, from: nil)
-        #expect(library.find("1080.bin", of: film.slug) == nil && library.films.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: shelf.folder.appending(path: "library/abcdefgh2345.files").path))
+        #expect(library.films.isEmpty && library.find("1080.bin", of: film.slug) == nil)
     }
 
-    @Test func filmsGetNewLinksWithAnotherRelay() throws {
-        let shelf = try Shelf(), film = try shelf.host(.link), secret = "#" + shelf.ready.vault.master.base64URL
+    @Test func everyoneOrOnlyWithThePassword() async throws {
+        let shelf = try Shelf()
         defer { try? FileManager.default.removeItem(at: shelf.folder) }
-        try shelf.library.move { URL(string: "https://own.test/me/" + $0)! }
-        let moved = try #require(shelf.library.films.first)
-        #expect(moved.id == film.id && shelf.library.link(moved).absoluteString == "https://own.test/me/abcdefgh2345" + secret)
-        #expect(try Library(folder: shelf.folder.appending(path: "library"), secrets: ShortMemory()).films == [moved])
+        let open = try await shelf.library.change(shelf.host(.link), access: .open, on: nil)
+        #expect(try open.kind == .open && shelf.page().key == shelf.ready.master && shelf.page().title == "Zanzibar 1964")
+        let film = try await shelf.library.change(open, access: .password("café crème"), on: nil), page = try shelf.page(), lock = try #require(page.lock)
+        #expect(film.kind == .password && shelf.library.films == [film] && page.key == nil && page.title == nil && shelf.library.link(film) == film.page)
+        let key = SymmetricKey(data: stretch("cafe\u{301} cre\u{300}me".precomposedStringWithCompatibilityMapping, lock.salt, lock.rounds))
+        #expect(try AES.GCM.open(AES.GCM.SealedBox(combined: lock.sealed), using: key) == shelf.ready.master && lock.rounds >= 600_000)
     }
 
-    @Test func onlyAFilmForAnyoneTellsTheRelayItsKeyTitleAndCover() async throws {
-        let shelf = try Shelf(), library = shelf.library
-        defer { try? FileManager.default.removeItem(at: shelf.folder) }
-        func page(_ film: Film) throws -> Envelope {
-            let page = try #require(library.find("film.json", of: film.slug))
-            return try JSONDecoder().decode(Envelope.self, from: page.read(0..<page.size))
-        }
-        let film = try await library.change(shelf.host(.link), access: .open, on: nil), open = try page(film)
-        #expect(open.key == shelf.ready.vault.master && open.title == shelf.ready.details.title)
-        #expect(library.find("cover.jpg", of: film.slug)?.size == shelf.ready.details.poster.count)
-        #expect(library.link(film) == film.page)
-        for access in [Access.link, .password("four short words")] {
-            let closed = try page(await library.change(film, access: access, on: nil))
-            #expect(closed.key == nil && closed.title == nil && closed.note == nil)
-            #expect(library.find("cover.jpg", of: film.slug) == nil)
-        }
+    private func stretch(_ password: String, _ salt: Data, _ rounds: Int) -> Data {
+        var out = Data(count: 32)
+        let status = out.withUnsafeMutableBytes { o in salt.withUnsafeBytes { s in
+            CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), password, password.utf8.count, s.bindMemory(to: UInt8.self).baseAddress, salt.count,
+                                 CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256), UInt32(rounds), o.bindMemory(to: UInt8.self).baseAddress, 32)
+        } }
+        #expect(status == kCCSuccess)
+        return out
     }
 
-    @Test(arguments: [0, 1, Download.chunk, Download.chunk + 1, 3 * Download.chunk - 5]) func downloadsAreLockedAndComeBackWhole(size: Int) async throws {
-        let shelf = try Shelf(), (url, data) = try shelf.file(size)
+    @Test func downloadsAreLockedAndComeBackWhole() async throws {
+        let shelf = try Shelf(), (url, data) = try shelf.file(9_000_000)
         defer { try? FileManager.default.removeItem(at: shelf.folder) }
-        var film = try await shelf.library.offer(url, with: try shelf.host(.password("four short words")), on: nil)
-        // The original may go: viewers get the copy.
-        try FileManager.default.removeItem(at: url)
-        let download = try #require(shelf.library.downloads(film).first)
-        #expect(download.name == "Final cut.mov" && download.size == size && film.kind == .password)
+        let film = try await shelf.library.offer(url, with: try shelf.host(.link), on: nil), download = try #require(shelf.library.downloads(film).first)
         let shelved = try #require(shelf.library.find(download.id, of: film.slug))
-        #expect(shelved.size == Download.sealedSize(size))
-        #expect(try await shelf.open(download) { try shelved.read($0) } == data)
-        if size > 0 { #expect(throws: LibraryError.badRange) { try shelved.read(1..<2) } }
-        film = try await shelf.library.withdraw(download, from: film, on: nil)
-        #expect(shelf.library.downloads(film).isEmpty && shelf.library.find(download.id, of: film.slug) == nil)
-        #expect(film.bytes == shelf.ready.bytes && film.kind == .password)
+        #expect(download.name == "Final cut.mov" && film.bytes == 9_001_000 && shelved.size > data.count)
+        #expect(try await shelf.open(download, size: shelved.size) { try shelved.read($0) } == data)
+        #expect(throws: EngineError.self) { try shelved.read(1..<2) }
+        #expect(try await shelf.library.downloads(shelf.library.withdraw(download, from: film, on: nil)).isEmpty)
     }
 
-    @Test func chunksCantBeSwapped() throws {
-        let vault = try Vault(), box = try AES.GCM.SealedBox(combined: vault.sealChunk(Data([1, 2, 3]), of: "d-a", at: 0))
-        #expect(try AES.GCM.open(box, using: vault.downloads, authenticating: Data("d-a 0".utf8)) == Data([1, 2, 3]))
-        for place in ["d-a 1", "d-b 0"] { #expect(throws: (any Error).self) { try AES.GCM.open(box, using: vault.downloads, authenticating: Data(place.utf8)) } }
-    }
-
-    @Test func rangesStayInsideTheFile() {
-        #expect(Relay.range("bytes=0-99", of: 1000) == 0..<100)
-        #expect(Relay.range("bytes=900-", of: 1000) == 900..<1000)
-        #expect(Relay.range("bytes=900-5000", of: 1000) == 900..<1000)
-        #expect(Relay.range(nil, of: 1000) == 0..<1000)
-        #expect(Relay.range("bytes=0-", of: 5 << 30) == 0..<Relay.most)
-        for (text, size) in [("bytes=1000-", 1000), ("bytes=5-2", 1000), ("bytes=-5", 1000), ("bytes=99999999999999999999-", 1000)] { #expect(Relay.range(text, of: size) == nil, "\(text)") }
-        #expect(Relay.range(nil, of: Relay.most + 1) == nil)
+    @Test func aFilmInAStorageNeedsIt() async throws {
+        let shelf = try Shelf(), film = try shelf.library.add(shelf.ready, access: .link, page: URL(string: "https://films.test/abcdefgh2345")!)
+        defer { try? FileManager.default.removeItem(at: shelf.folder) }
+        await #expect(throws: LibraryError.noStorage) { try await shelf.library.remove(film, from: nil) }
+        #expect(shelf.library.films == [film])
     }
 }
 
@@ -123,7 +113,7 @@ private struct Shelf {
     }
 
     @Test func aFilmGoesFromThisMacToAViewer() async throws {
-        let e = ProcessInfo.processInfo.environment, relay = Relay(address: URL(string: e["RELAY_URL"]!)!, secret: Relay.newSecret(), key: e["RELAY_KEY"]), account = try await relay.account()
+        let e = ProcessInfo.processInfo.environment, relay = Relay(address: URL(string: e["RELAY_URL"]!)!, secret: try Relay.newSecret(), key: e["RELAY_KEY"]), account = try await relay.account()
         let shelf = try Shelf(), (url, data) = try shelf.file(9_000_000), seen = Seen()
         defer { try? FileManager.default.removeItem(at: shelf.folder) }
         let film = try await shelf.library.offer(url, with: try shelf.host(.link, at: relay.page(shelf.ready.slug, of: account).absoluteString), on: nil)
@@ -141,7 +131,8 @@ private struct Shelf {
         #expect(try await get(".files/1080.bin", 100..<900) == (shelf.video[100..<900], 206))
         #expect(try await get(".files/720.bin").1 == 404)
         let download = try #require(shelf.library.downloads(film).first)
-        #expect(try await shelf.open(download) { try await get(".files/\(download.id)", $0).0 } == data)
+        let size = try #require(shelf.library.find(download.id, of: film.slug)).size
+        #expect(try await shelf.open(download, size: size) { try await get(".files/\(download.id)", $0).0 } == data)
         let sent = await seen.bytes
         #expect(sent > 9_000_000 && sent < 9_100_000)
         if let before = account.left, let left = try await relay.account().left { #expect(sent == before - left) }
@@ -151,6 +142,6 @@ private struct Shelf {
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await get("").1 == 503)
         await #expect(throws: Relay.Failure(status: 403, code: "signature")) { try await relay.buy("not.a.purchase") }
-        await #expect(throws: Relay.Failure.self) { try await Relay(address: relay.address.appending(path: "nothing"), secret: Relay.newSecret()).account() }
+        await #expect(throws: Relay.Failure.self) { try await Relay(address: relay.address.appending(path: "nothing"), secret: try Relay.newSecret()).account() }
     }
 }

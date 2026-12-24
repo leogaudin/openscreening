@@ -4,13 +4,11 @@ import PackageDescription
 let package = Package(
     name: "OpenScreening",
     platforms: [.macOS(.v15)],
-    products: [
-        .library(name: "ScreeningKit", targets: ["ScreeningKit"]),
-        .executable(name: "screening", targets: ["screening"]),
-    ],
+    products: [.library(name: "ScreeningKit", targets: ["ScreeningKit"])],
     targets: [
-        .target(name: "ScreeningKit", resources: [.copy("Resources/player.html")]),
-        .executableTarget(name: "screening", dependencies: ["ScreeningKit"]),
+        // Made by engine/scripts/build-apple.sh.
+        .binaryTarget(name: "OpenScreeningEngine", path: "engine/Build/OpenScreeningEngine.xcframework"),
+        .target(name: "ScreeningKit", dependencies: ["OpenScreeningEngine"]),
         .testTarget(name: "ScreeningKitTests", dependencies: ["ScreeningKit"]),
     ]
 )

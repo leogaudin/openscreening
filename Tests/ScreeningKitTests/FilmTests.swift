@@ -1,7 +1,38 @@
 @preconcurrency import AVFoundation
+import CommonCrypto
+import CryptoKit
 import Foundation
 import Testing
 @testable import ScreeningKit
+
+/// Opens what the engine locked, the way the page does.
+struct Opener {
+    var master: Data
+    func key(_ use: String, _ count: Int) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: master), info: Data("openscreening \(use) v1".utf8), outputByteCount: count)
+    }
+
+    func piece(_ data: Data, rendition: Int, piece: Int) -> Data {
+        let start = Data(count: 8) + withUnsafeBytes(of: UInt32(rendition).bigEndian) { Data($0) } + withUnsafeBytes(of: UInt32(piece).bigEndian) { Data($0) }
+        let key = key("video", 16).withUnsafeBytes { Data($0) }, data = Data(data)
+        var out = Data(count: data.count), used = 0
+        let status = out.withUnsafeMutableBytes { o in data.withUnsafeBytes { d in start.withUnsafeBytes { i in key.withUnsafeBytes { k in
+            CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding), k.baseAddress, 16, i.baseAddress, d.baseAddress, d.count, o.baseAddress, o.count, &used)
+        } } } }
+        #expect(status == kCCSuccess)
+        return out.prefix(used)
+    }
+
+    func chunk(_ data: Data, of file: String, at index: Int) throws -> Data {
+        try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: key("downloads", 32), authenticating: Data("\(file) \(index)".utf8))
+    }
+}
+
+/// What the film's page says in the clear.
+struct Page: Decodable {
+    struct Lock: Decodable { var salt: Data, rounds: Int, sealed: Data }
+    var details: Data, key: Data?, title: String?, note: String?, lock: Lock?
+}
 
 /// Makes a small film with moving stripes, and a tone when `sound` is on.
 func clip(seconds: Double, width: Int = 640, height: Int = 360, sound: Bool = true, tones: Range<Int>? = nil) async throws -> URL {
@@ -82,25 +113,13 @@ private func note(at second: Int) throws -> CMSampleBuffer {
 
         // Decrypted and joined, the pieces are a normal film again.
         var film = r.header
-        for (i, p) in r.pieces.enumerated() { film += try ready.vault.openPiece(stored[p.offset..<(p.offset + p.length)], rendition: 0, piece: i) }
+        let opener = Opener(master: ready.master)
+        for (i, p) in r.pieces.enumerated() { film += opener.piece(stored[p.offset..<(p.offset + p.length)], rendition: 0, piece: i) }
         let back = folder.appending(path: "back.mp4")
         try film.write(to: back)
         let info = try await Encoder.inspect(back)
         #expect(info.width == 640 && info.hasAudio && abs(info.duration - 9) < 0.2)
-
-        for access in [Access.link, .password("a good password")] {
-            let (html, fragment) = try Studio.page(ready, access: access)
-            let text = String(decoding: html, as: UTF8.self)
-            #expect(!text.contains("secret"))
-            #expect(!text.contains(ready.vault.master.base64EncodedString()) && !text.contains(ready.vault.master.base64URL))
-            #expect((fragment != nil) == (access == .link))
-        }
         #expect(!ready.slug.contains("secret"))
-        #expect(String(decoding: try Studio.page(ready, access: .open).html, as: UTF8.self).contains("<title>My secret title</title>"))
-        var odd = ready
-        odd.details.title = "100 %FILM% <b>"
-        let page = String(decoding: try Studio.page(odd, access: .open).html, as: UTF8.self)
-        #expect(page.contains("<title>100 %FILM% &lt;b&gt;</title>"))
     }
 
     /// Browsers stop where either of them ends: a last piece without sound never played, and the film never counted as finished.
@@ -110,8 +129,9 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         let ready = try await Studio().prepare(source, title: "Odd sound", into: folder), r = ready.details.renditions[0]
         let stored = try Data(contentsOf: folder.appending(path: r.file))
         var film = r.header
+        let opener = Opener(master: ready.master)
         for (i, p) in r.pieces.enumerated() {
-            let piece = try ready.vault.openPiece(stored[p.offset..<(p.offset + p.length)], rendition: 0, piece: i)
+            let piece = opener.piece(stored[p.offset..<(p.offset + p.length)], rendition: 0, piece: i)
             #expect(piece.ranges(of: Data("traf".utf8)).count == 2, "piece \(i) of \(r.pieces.count), \(p.duration) s")
             film += piece
         }
@@ -122,6 +142,20 @@ private func note(at second: Int) throws -> CMSampleBuffer {
             let range = try await #require(asset.loadTracks(withMediaType: kind).first).load(.timeRange)
             #expect(range.start.seconds < 0.05 && abs(range.end.seconds - Double(max(seconds, tones.upperBound))) < 0.05)
         }
+    }
+
+    /// A film in two languages has a track for each, and only one of them is on.
+    @Test func onlyTheChosenLanguageIsHeard() async throws {
+        let source = try await clip(seconds: 2), film = AVMutableMovie(url: source, options: nil), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
+        let first = try #require(try await film.loadTracks(withMediaType: .audio).first), second = try #require(film.addMutableTrack(withMediaType: .audio, copySettingsFrom: first))
+        try second.insertTimeRange(CMTimeRange(start: .zero, duration: film.duration), of: first, at: .zero, copySampleData: false)
+        #expect(try await Encoder.heard(in: film).count == 2)
+        second.isEnabled = false
+        #expect(try await Encoder.heard(in: film).map(\.trackID) == [first.trackID])
+        first.isEnabled = false
+        #expect(try await Encoder.heard(in: film).count == 1)
     }
 
     @Test func aSilentFilmWorks() async throws {
@@ -152,21 +186,7 @@ private func note(at second: Int) throws -> CMSampleBuffer {
                 c.fill(CGRect(x: x, y: 4, width: 1, height: 46))
             }
         }
-        #expect(Studio.appeal(scene) > Studio.appeal(titles) && Studio.appeal(titles) > Studio.appeal(black))
-    }
-
-    @Test func aFilmKeepsItsOwnSizeAndIsNeverEnlarged() {
-        let sizes = { (ladder: Ladder, w: Int, h: Int) in ladder.fitting(Ladder.size(width: w, height: h)).map(\.size) }
-        #expect(sizes(.standard, 3840, 2160) == [360, 720, 1080])
-        #expect(sizes(.ultra, 3840, 2160) == [360, 720, 1080, 2160])
-        // Wide screen, 4:3 and phone films fill the same frame as 1920 × 1080.
-        #expect(sizes(.standard, 1920, 800) == [360, 720, 1080])
-        #expect(sizes(.standard, 1440, 1080) == [360, 720, 1080])
-        #expect(sizes(.standard, 1080, 1920) == [360, 720, 1080])
-        // In-between sizes stay as they are, without a near copy below.
-        #expect(sizes(.standard, 1280, 800) == [360, 800])
-        #expect(sizes(.ultra, 2560, 1440) == [360, 720, 1080, 1440])
-        #expect(sizes(.standard, 320, 240) == [240])
+        #expect(try Studio.appeal(scene) > Studio.appeal(titles) && Studio.appeal(titles) > Studio.appeal(black))
     }
 
     @Test func aBrokenFileIsReportedPlainly() async throws {
@@ -175,36 +195,45 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         defer { try? FileManager.default.removeItem(at: file) }
         await #expect(throws: EncodeError.notAFilm) { try await Encoder.inspect(file) }
     }
-
-    @Test func aSmallerPictureGetsFewerBits() {
-        let film = { (w: Int, h: Int) in Ladder.standard.bytes(for: FilmInfo(duration: 60, width: w, height: h, frameRate: 24, hasAudio: true)) }
-        #expect(film(1920, 1080) == 11_800_000 * 60 / 8)
-        #expect(film(1920, 800) < film(1920, 1080))
-        #expect(film(640, 360) == 800_000 * 60 / 8)
-    }
 }
 
-@Suite struct LibraryTests {
-    @Test func remembersFilmsButKeepsKeysOutOfTheFile() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), secrets = ShortMemory()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let vault = try Vault()
-        let details = Details(title: "A", by: "", note: "", duration: 1, width: 16, height: 9, frameRate: 25, asksForNotes: true, poster: Data([1]), captions: [], renditions: [])
-        let film = try Library(folder: folder, secrets: secrets).add(Prepared(slug: "a-1", folder: folder, vault: vault, details: details), access: .link, page: URL(string: "https://x.test/a-1")!)
-        let again = try Library(folder: folder, secrets: secrets)
-        #expect(again.films == [film])
-        #expect(again.link(film).absoluteString == "https://x.test/a-1#" + vault.master.base64URL)
-        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
-            let text = try String(contentsOf: file, encoding: .utf8)
-            #expect(!text.contains(vault.master.base64EncodedString()) && !text.contains(vault.master.base64URL))
-        }
+@Suite struct EngineTests {
+    /// Encryption is Apple's here. It has to give what every other system gives, see engine/tests/swift.json.
+    @Test func locksLikeEveryOtherSystem() throws {
+        struct Made: Decodable { var master: Data, text: Data, piece: Data, signed: String }
+        let made = try JSONDecoder().decode(Made.self, from: Data(contentsOf: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../engine/tests/swift.json")))
+        #expect(try Engine.bytes("sealPiece", ["master": made.master, "rendition": 2, "piece": 300], made.text) == made.piece)
+        let storage = Storage(endpoint: URL(string: "https://s3.example.com/base")!, region: "eu-west-1", bucket: "films", accessKey: "AK", secretKey: "s/e+c", sessionToken: "tok",
+                              publicBase: URL(string: "https://x.test")!)
+        struct Signed: Decodable { var headers: [String: String] }
+        let signed: Signed = try Engine.ask("sign", ["storage": storage, "method": "POST", "key": "été.files/a b.bin", "query": ["uploads": "", "a": "b/c"],
+                                                     "headers": ["cache-control": "no-cache"], "now": 1_798_099_200], made.text)
+        #expect(signed.headers["authorization"] == made.signed)
     }
 
-    @Test func refusesADamagedListInsteadOfEmptyingIt() throws {
-        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        try Data("[{".utf8).write(to: folder.appending(path: "library.json"))
-        #expect(throws: (any Error).self) { try Library(folder: folder, secrets: ShortMemory()) }
+    @Test func troubleIsReadable() throws {
+        #expect(throws: EngineError(code: "badKey", message: "The key has the wrong length.")) { try Engine.bytes("sealPiece", ["master": Data([1]), "rendition": 0, "piece": 0]) }
+        #expect(throws: EngineError.self) { try Engine.bytes("nothing like this") }
+        #expect(try Storage.trouble(404, Data("<Error><Code>NoSuchBucket</Code></Error>".utf8)).localizedDescription == "The bucket does not exist.")
+        #expect(Relay.Failure(status: 401, code: "key").localizedDescription == "The relay did not accept this key.")
+    }
+
+    @Test func notesAndVersionsGoThrough() throws {
+        let notes = Note.parse("0:14.28  The title is “too” small\n— Anna")
+        #expect(notes.map(\.time) == [14.28] && notes[0].author == "Anna")
+        #expect(try Note.csv(notes, rate: 25).hasSuffix("01:00:14:07,14.28,\"The title is “too” small\",\"Anna\"\n"))
+        #expect(try Note.resolve(notes, title: "Cut 4", rate: 25).hasPrefix("TITLE: Cut 4\r\n"))
+        #expect(Version.isNewer("0.10", than: "0.9") && !Version.isNewer("0.9", than: "0.9"))
+        #expect(FilmInfo(duration: 60, width: 1920, height: 800, frameRate: 24, hasAudio: true).size == 1080)
+    }
+
+    @Test func manyCanAskAtTheSameTime() async throws {
+        let master = try Studio.newKey(), data = Data(repeating: 7, count: 1_000_000)
+        try await withThrowingTaskGroup(of: Data.self) { group in
+            for piece in 0..<64 { group.addTask { try Engine.bytes("sealPiece", ["master": master, "rendition": 0, "piece": piece % 8], data) } }
+            var seen = Set<Data>()
+            for try await sealed in group { seen.insert(sealed) }
+            #expect(seen.count == 8)
+        }
     }
 }

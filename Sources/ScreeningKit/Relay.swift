@@ -46,21 +46,11 @@ public final class Relay: Sendable {
     public struct Failure: LocalizedError, Equatable {
         public var status: Int
         public var code: String
-        public var errorDescription: String? {
-            switch code {
-            case "key": "The relay did not accept this key."
-            case "setup": "This relay has no key yet. Set ACCESS_KEY there first."
-            case "signature", "app", "product", "account": "The relay did not accept this purchase."
-            case "refunded": "This purchase was refunded."
-            case "blocked": "The relay has blocked this account."
-            case "": "There is no relay at this address (\(status))."
-            default: "The relay answered with an error (\(status), \(code))."
-            }
-        }
+        public var errorDescription: String? { try? Engine.ask("relayTrouble", ["status": status, "code": code]) }
     }
 
-    /// The most that one answer carries, and how many are sent at the same time.
-    static let most = 32 << 20, atOnce = 6
+    /// How many answers are sent at the same time.
+    static let atOnce = 6
     /// How often this Mac checks its line, and how long it waits for a sign of life.
     static let patience = Duration.seconds(20)
 
@@ -79,10 +69,12 @@ public final class Relay: Sendable {
 
     deinit { session.invalidateAndCancel() }
 
-    public static func newSecret() -> String { Vault.random(32).base64URL }
-    public static func isSecret(_ text: String) -> Bool { text.wholeMatch(of: /[A-Za-z0-9_-]{43}/) != nil }
+    public static func newSecret() throws -> String { try Engine.ask("newSecret") }
+    public static func isSecret(_ text: String) -> Bool { (try? Engine.ask("isSecret", ["text": text])) ?? false }
 
-    public func page(_ slug: String, of account: RelayAccount) -> URL { address.appending(path: account.name).appending(path: slug) }
+    /// What comes before the name of a film in its link.
+    public func base(of account: RelayAccount) -> URL { address.appending(path: account.name) }
+    public func page(_ slug: String, of account: RelayAccount) -> URL { base(of: account).appending(path: slug) }
 
     // MARK: Account
 
@@ -125,7 +117,9 @@ public final class Relay: Sendable {
 
     // MARK: Showing films
 
+    /// What a viewer needs, and which bytes of the file that is.
     struct Question: Codable { var id: String, film: String, file: String, range: String? }
+    struct Part: Decodable { var start: Int, end: Int, range: String? }
 
     /// Answers viewers until the task is cancelled. `find` gives a file of a film, `sent` hears how much of it was sent.
     public func run(find: @escaping @Sendable (_ file: String, _ film: String) -> Shelved?, sent: @escaping @Sendable (_ film: String, _ bytes: Int) -> Void = { _, _ in },
@@ -173,13 +167,14 @@ public final class Relay: Sendable {
 
     private func answer(_ question: Question, find: (String, String) -> Shelved?, sent: (String, Int) -> Void) async {
         let path = "v1/answer/" + question.id
-        guard let file = find(question.file, question.film), let range = Self.range(question.range, of: file.size), let data = try? file.read(range) else {
+        guard let file = find(question.file, question.film), let part: Part = try? Engine.ask("answer", ["question": question, "size": file.size]),
+              let data = try? file.read(part.start..<part.end) else {
             _ = try? await session.data(for: request("DELETE", path))
             return
         }
         var request = request("PUT", path)
         request.setValue("application/octet-stream", forHTTPHeaderField: "content-type")
-        if question.range != nil { request.setValue("bytes \(range.lowerBound)-\(range.upperBound - 1)/\(file.size)", forHTTPHeaderField: "content-range") }
+        if let range = part.range { request.setValue(range, forHTTPHeaderField: "content-range") }
         // Viewers often leave or jump before a piece has arrived: then the relay hangs up, and that is fine.
         guard let response = try? await upload(data, request), (response as? HTTPURLResponse)?.statusCode == 204 else { return }
         sent(question.film, data.count)
@@ -191,14 +186,6 @@ public final class Relay: Sendable {
             do { return try await session.upload(for: request, from: data).1 } catch URLError.networkConnectionLost {}
         }
         throw URLError(.networkConnectionLost)
-    }
-
-    /// The bytes to send: `bytes=0-99`, or `bytes=100-` for the rest. Whole files only when they are small.
-    static func range(_ text: String?, of size: Int) -> Range<Int>? {
-        guard let text else { return size <= most ? 0..<size : nil }
-        guard let match = text.wholeMatch(of: /bytes=(\d+)-(\d*)/), let first = Int(match.1), first < size else { return nil }
-        let end = min(Int(match.2).map { $0 + 1 } ?? size, size, first + most)
-        return first < end ? first..<end : nil
     }
 }
 

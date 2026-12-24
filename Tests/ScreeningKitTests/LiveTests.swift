@@ -8,7 +8,11 @@ private let environment = ProcessInfo.processInfo.environment
 @Suite(.serialized, .enabled(if: environment["S3_ENDPOINT"] != nil), .timeLimit(.minutes(2))) struct LiveTests {
     let storage: Storage
 
-    init() throws { storage = try Storage(environment: environment) }
+    init() throws {
+        let set = { (name: String) in try #require(environment[name]) }
+        storage = Storage(endpoint: try #require(URL(string: set("S3_ENDPOINT"))), region: environment["S3_REGION"] ?? "auto", bucket: try set("S3_BUCKET"), accessKey: try set("S3_ACCESS_KEY"),
+                          secretKey: try set("S3_SECRET_KEY"), sessionToken: environment["S3_SESSION_TOKEN"], publicBase: try #require(URL(string: set("PUBLIC_URL"))))
+    }
 
     private func modified(_ key: String) async throws -> String? {
         let request = URLRequest(url: storage.link(key), cachePolicy: .reloadIgnoringLocalAndRemoteCacheData)

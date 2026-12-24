@@ -1,69 +1,17 @@
 @preconcurrency import AVFoundation
 import UniformTypeIdentifiers
 
-/// One quality of the film: a single file, and where each piece of a few seconds sits in it.
-public struct Rendition: Codable, Sendable, Equatable {
-    public struct Piece: Codable, Sendable, Equatable {
-        public var offset: Int
-        public var length: Int
-        /// Seconds.
-        public var duration: Double
-    }
+/// Which qualities a film gets: up to 1080p, or up to 4K.
+public enum Ladder: Sendable {
+    case standard, ultra
 
-    public var file: String
-    public var width: Int
-    public var height: Int
-    public var codecs: String
-    /// Bits per second: the highest piece, and the average.
-    public var peak: Int
-    public var average: Int
-    /// The start of the MP4 file. Players need it before any piece, so it travels with the details.
-    public var header: Data
-    public var pieces: [Piece]
-}
+    /// One quality to make.
+    struct Output: Decodable { var size: Int, width: Int, height: Int, bitrate: Int }
 
-/// The qualities to make. A size is the height of the 16:9 frame that the film fills: 1920 × 800 is a 1080 film.
-public struct Ladder: Sendable, Equatable {
-    public struct Step: Sendable, Equatable {
-        public var size: Int
-        /// For a full 16:9 picture.
-        public var bitrate: Int
-    }
-
-    public var steps: [Step]
-
-    public static let standard = Ladder(steps: [
-        Step(size: 360, bitrate: 800_000),
-        Step(size: 720, bitrate: 3_500_000),
-        Step(size: 1080, bitrate: 7_500_000),
-    ])
-    public static let ultra = Ladder(steps: standard.steps + [Step(size: 2160, bitrate: 22_000_000)])
-
-    public static func size(width: Int, height: Int) -> Int {
-        max(min(width, height), Int((Double(max(width, height)) * 9 / 16).rounded()))
-    }
-
-    /// The film is never enlarged, and its own size is the best quality unless the ladder ends below it.
-    func fitting(_ film: Int) -> [Step] {
-        guard let top = steps.last, film < top.size else { return steps }
-        // A step just below the film's own size would only cost storage.
-        let below = steps.filter { Double($0.size) <= Double(film) * 0.85 }
-        let next = steps.first { $0.size >= film } ?? top
-        let bitrate = Double(next.bitrate) * pow(Double(film) / Double(next.size), 1.5)
-        return below + [Step(size: film, bitrate: Int(bitrate))]
-    }
-
-    /// How much of its 16:9 frame the film covers.
-    static func share(width: Int, height: Int) -> Double {
-        let size = Double(size(width: width, height: height))
-        return Double(width * height) / (size * size * 16 / 9)
-    }
+    func outputs(for film: FilmInfo) throws -> [Output] { try Engine.ask("outputs", ["film": film, "ultra": self == .ultra]) }
 
     /// About how much storage a film takes.
-    public func bytes(for film: FilmInfo) -> Int {
-        let bitrate = fitting(Self.size(width: film.width, height: film.height)).reduce(0) { $0 + $1.bitrate }
-        return Int(Double(bitrate) * Self.share(width: film.width, height: film.height) * film.duration / 8)
-    }
+    public func bytes(for film: FilmInfo) -> Int { (try? Engine.ask("bytes", ["film": film, "ultra": self == .ultra])) ?? 0 }
 }
 
 public enum EncodeError: LocalizedError, Equatable {
@@ -80,12 +28,15 @@ public enum EncodeError: LocalizedError, Equatable {
     }
 }
 
-public struct FilmInfo: Sendable {
+public struct FilmInfo: Encodable, Sendable {
     public var duration: Double
     public var width: Int
     public var height: Int
     public var frameRate: Double
     public var hasAudio: Bool
+
+    /// The height of the 16:9 frame that the film fills: 1920 × 800 is a 1080 film.
+    public var size: Int { (try? Engine.ask("frameSize", ["width": width, "height": height])) ?? height }
 }
 
 /// Reads the film once and writes every quality at the same time, on the Mac's video hardware.
@@ -111,16 +62,20 @@ public struct Encoder: Sendable {
             hasAudio: try await !asset.loadTracks(withMediaType: .audio).isEmpty)
     }
 
-    /// `seal` receives each piece with its index and returns the bytes to store.
-    public func encode(
-        _ url: URL, into folder: URL,
-        seal: @escaping @Sendable (_ piece: Data, _ rendition: Int, _ index: Int) throws -> Data,
-        progress: @escaping @Sendable (Double) -> Void = { _ in }
-    ) async throws -> [Rendition] {
+    /// Films with several languages have a track for each, and only one of them is on. Cameras have a track for each microphone, all on.
+    static func heard(in asset: AVAsset) async throws -> [AVAssetTrack] {
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        var on: [AVAssetTrack] = []
+        for track in tracks where try await track.load(.isEnabled) { on.append(track) }
+        return on.isEmpty ? Array(tracks.prefix(1)) : on
+    }
+
+    /// Every piece is locked with the film's key before it reaches the disk.
+    func encode(_ url: URL, into folder: URL, master: Data, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [Rendition] {
         let info = try await Self.inspect(url)
         let asset = AVURLAsset(url: url)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
-        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        let audioTracks = try await Self.heard(in: asset)
         let reader = try AVAssetReader(asset: asset)
 
         // The composition turns phone footage upright and brings HDR and wide colour to what every browser shows.
@@ -148,15 +103,8 @@ public struct Encoder: Sendable {
             audio = mix
         }
 
-        let film = Ladder.size(width: info.width, height: info.height)
-        let share = Ladder.share(width: info.width, height: info.height)
-        let outputs = try ladder.fitting(film).enumerated().map { index, step in
-            let scale = Double(step.size) / Double(film)
-            let even = { (v: Int) in max(2, Int((Double(v) * scale / 2).rounded()) * 2) }
-            return try Output(
-                index: index, file: folder.appending(path: "\(step.size).bin"),
-                width: even(info.width), height: even(info.height), bitrate: Int(Double(step.bitrate) * share),
-                frameRate: info.frameRate, pieceLength: pieceLength, audio: audio != nil, seal: seal)
+        let outputs = try ladder.outputs(for: info).enumerated().map { index, output in
+            try Output(output, index: index, into: folder, frameRate: info.frameRate, pieceLength: pieceLength, audio: audio != nil, master: master)
         }
 
         guard reader.startReading() else { throw EncodeError.failed(reader.error?.localizedDescription ?? "") }
@@ -240,16 +188,15 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
     private let index: Int
     private let file: URL
     private let handle: FileHandle
-    private let size: (Int, Int)
-    private let seal: @Sendable (Data, Int, Int) throws -> Data
+    private let output: Ladder.Output
+    private let master: Data
     private var pieces: [Rendition.Piece] = []
     private var offset = 0
     private var header = Data()
     private var failure: Error?
 
-    init(index: Int, file: URL, width: Int, height: Int, bitrate: Int, frameRate: Double, pieceLength: Double, audio: Bool,
-         seal: @escaping @Sendable (Data, Int, Int) throws -> Data) throws {
-        (self.index, self.file, self.size, self.seal) = (index, file, (width, height), seal)
+    init(_ output: Ladder.Output, index: Int, into folder: URL, frameRate: Double, pieceLength: Double, audio: Bool, master: Data) throws {
+        (self.output, self.index, self.master, file) = (output, index, master, folder.appending(path: "\(output.size).bin"))
         FileManager.default.createFile(atPath: file.path, contents: nil)
         handle = try FileHandle(forWritingTo: file)
         writer = AVAssetWriter(contentType: .mpeg4Movie)
@@ -257,14 +204,12 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         writer.preferredOutputSegmentInterval = CMTime(seconds: pieceLength, preferredTimescale: 600)
         writer.initialSegmentStartTime = .zero
 
-        // Fewer bits for small frame rates, more for 50 and 60 frames per second.
-        let rate = Int(Double(bitrate) * (frameRate > 40 ? 1.5 : 1))
         video = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoWidthKey: output.width, AVVideoHeightKey: output.height,
             AVVideoScalingModeKey: AVVideoScalingModeResize,
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: rate,
+                AVVideoAverageBitRateKey: output.bitrate,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoMaxKeyFrameIntervalDurationKey: pieceLength / 2,
                 AVVideoExpectedSourceFrameRateKey: max(1, Int(frameRate.rounded())),
@@ -303,7 +248,7 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         // Encoded sound can be a few milliseconds longer than the film. A piece with nothing else would stop the player.
         guard let duration = segmentReport?.trackReports.first(where: { $0.mediaType == .video })?.duration.seconds, duration > 0 else { return }
         do {
-            let sealed = try seal(data, index, pieces.count)
+            let sealed = try Engine.bytes("sealPiece", ["master": master, "rendition": index, "piece": pieces.count], data)
             try handle.write(contentsOf: sealed)
             pieces.append(.init(offset: offset, length: sealed.count, duration: duration))
             offset += sealed.count
@@ -319,21 +264,6 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         guard writer.status == .completed, !pieces.isEmpty, !header.isEmpty else {
             throw EncodeError.failed(writer.error?.localizedDescription ?? "No video came out.")
         }
-        let total = pieces.reduce(0) { $0 + $1.duration }
-        return Rendition(
-            file: file.lastPathComponent, width: size.0, height: size.1,
-            codecs: Self.codecs(header, audio: audio != nil),
-            peak: pieces.map { Int(Double($0.length * 8) / $0.duration) }.max() ?? 0,
-            average: total > 0 ? Int(Double(offset * 8) / total) : 0,
-            header: header, pieces: pieces)
-    }
-
-    /// The profile and level sit in the three bytes after the version byte of the `avcC` box.
-    static func codecs(_ header: Data, audio: Bool) -> String {
-        var name = "avc1.640028"
-        if let r = header.range(of: Data("avcC".utf8)), r.upperBound + 4 <= header.endIndex {
-            name = "avc1." + header[(r.upperBound + 1)..<(r.upperBound + 4)].map { String(format: "%02x", $0) }.joined()
-        }
-        return audio ? name + ",mp4a.40.2" : name
+        return try Engine.ask("rendition", ["file": file.lastPathComponent, "width": output.width, "height": output.height, "audio": audio != nil, "pieces": pieces], header)
     }
 }
