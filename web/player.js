@@ -134,7 +134,7 @@ function notes(details, video) {
     $("list").replaceChildren(...list.map((note) => {
       const row = document.createElement("li"), go = document.createElement("button"), text = document.createElement("span"), drop = document.createElement("button");
       go.textContent = clock(note.time);
-      go.onclick = () => { video.pause(); video.currentTime = note.time; };
+      go.onclick = () => { root.classList.add("started"); video.pause(); video.currentTime = note.time; };
       text.textContent = note.text;
       Object.assign(drop, { textContent: "×", className: "drop", onclick: () => { list.splice(list.indexOf(note), 1); draw(); } });
       drop.setAttribute("aria-label", "Remove the note at " + clock(note.time));
@@ -209,6 +209,7 @@ function show(details) {
       if (!e.fatal) return;
       if (e.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError();
       $("trouble").hidden = false;
+      root.classList.remove("loading");
     });
     hls.loadSource(source);
     hls.attachMedia(video);
@@ -228,11 +229,16 @@ function show(details) {
 
   const total = details.duration;
   const toggle = () => (video.paused ? video.play() : video.pause());
-  $("poster").onclick = () => { root.classList.add("started"); video.play(); };
-  video.onclick = toggle;
+  // The cover stays until there is a picture. Impatient people tap twice, and the second tap must not pause the film.
+  $("poster").onclick = () => video.play();
+  // On a touch screen a tap on the film only shows the controls.
+  video.onclick = () => { if (!matchMedia("(hover: none)").matches) toggle(); };
   $("play").onclick = toggle;
   const state = () => { $("play").innerHTML = video.paused ? $("i-play").innerHTML : $("i-pause").innerHTML; $("play").setAttribute("aria-label", video.paused ? "Play" : "Pause"); wake(); };
-  video.onplay = video.onpause = state;
+  const load = () => root.classList.toggle("loading", $("trouble").hidden && video.readyState < 3 && (!video.paused || video.seeking));
+  video.onplay = video.onpause = () => { state(); load(); };
+  video.onplaying = () => { root.classList.add("started"); wake(); load(); };
+  video.onwaiting = video.onseeking = video.onseeked = video.oncanplay = load;
   video.ontimeupdate = () => {
     $("played").style.width = (100 * video.currentTime) / total + "%";
     $("time").textContent = clock(video.currentTime) + " / " + clock(total);
@@ -295,7 +301,6 @@ function show(details) {
     }[e.key];
     if (!act || (e.key === " " && onButton)) return;
     e.preventDefault();
-    if (e.key !== "Escape") root.classList.add("started");
     act();
     wake();
   };
