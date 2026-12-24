@@ -40,4 +40,5 @@ relay.
   learn which films you show, or to whom.
 - **Links from the same Mac look related.** The first part of the address is the same for every film on that Mac, as long as it uses the same relay.
 
-The key also stays in the Mac's keychain, so that the app can show the link again. A password is not kept anywhere.
+The key also stays in the Mac's keychain, so that the app can show the link again. On Linux it is in a file that only your user
+can read. A password is not kept anywhere.

@@ -63,3 +63,5 @@ targets:
         App Store:
           SHOP: apple
           SITE_ADDRESS: ""
+          # From scripts/app-store.sh.
+          PROVISIONING_PROFILE_SPECIFIER: $(OPENSCREENING_PROFILE)

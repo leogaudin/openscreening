@@ -1,6 +1,6 @@
 # Privacy Policy
 
-*Applies to the OpenScreening app for Mac, and to the relay that it uses.*
+*Applies to the OpenScreening app for Mac, its command line for Linux, and the relay that they use.*
 
 There is no sign-up, no analytics, no advertising and no tracking.
 
@@ -18,7 +18,7 @@ There is no sign-up, no analytics, no advertising and no tracking.
   doesn't keep them.
 - **The company that runs the computers** of a relay handles the same connections, under its own terms. That is Cloudflare
   if you follow our guide for your own relay.
-- **Your storage key** and the keys of your films are kept in the Mac's keychain.
+- **Your storage key** and the keys of your films are kept in the Mac's keychain, on Linux in files that only you can read.
 - **The pages** you share load nothing from other sites and set no cookies. If you ask for
   notes, what a viewer writes stays in their browser until they send it to you. If you use your own storage, its provider
   can log visits, under its own terms.
@@ -27,5 +27,4 @@ There is no sign-up, no analytics, no advertising and no tracking.
 
 OpenScreening is open source (AGPL-3.0): everything stated here can be checked in the code.
 
-Questions about privacy: [open an issue](https://github.com/leogaudin/openscreening/issues), or use
-[private vulnerability reporting](https://github.com/leogaudin/openscreening/security/advisories/new) for anything sensitive.
+Questions about privacy: write to [support@opencaptions.app](mailto:support@opencaptions.app).
