@@ -96,7 +96,7 @@ private func note(at second: Int) throws -> CMSampleBuffer {
 
 @Suite(.serialized, .timeLimit(.minutes(2))) struct FilmTests {
     @Test func aConvertedFilmOpensAgainAndHidesEverything() async throws {
-        let source = try await clip(seconds: 9)
+        let source = try await clip(seconds: 13)
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
         let ready = try await Studio().prepare(source, title: "My secret title", captions: [Captions(label: "English", language: "en", vtt: "WEBVTT\n\nsecret words")], into: folder)
@@ -104,8 +104,8 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         let r = try #require(ready.details.renditions.first)
         #expect(ready.details.renditions.count == 1 && r.width == 640 && r.height == 360)
         #expect(r.codecs.hasPrefix("avc1.64") && r.codecs.hasSuffix("mp4a.40.2"))
-        #expect(abs(r.pieces.reduce(0) { $0 + $1.duration } - 9) < 0.1)
-        #expect(r.pieces.map { $0.duration.rounded() } == [2, 2, 4, 1])
+        #expect(abs(r.pieces.reduce(0) { $0 + $1.duration } - 13) < 0.1)
+        #expect(r.pieces.map { $0.duration.rounded() } == [2, 2, 2, 2, 4, 1])
 
         // Nothing in the stored bytes looks like video.
         let stored = try Data(contentsOf: folder.appending(path: r.file))
@@ -118,12 +118,12 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         let back = folder.appending(path: "back.mp4")
         try film.write(to: back)
         let info = try await Encoder.inspect(back)
-        #expect(info.width == 640 && info.hasAudio && abs(info.duration - 9) < 0.2)
+        #expect(info.width == 640 && info.hasAudio && abs(info.duration - 13) < 0.2)
         #expect(!ready.slug.contains("secret"))
     }
 
     /// Browsers stop where either of them ends: a last piece without sound never played, and the film never counted as finished.
-    @Test(arguments: [(9, 0..<7), (5, 0..<8), (9, 3..<9), (8, 0..<8), (8, 0..<4), (4, 0..<8)]) func everyPieceHasPictureAndSound(seconds: Int, tones: Range<Int>) async throws {
+    @Test(arguments: [(13, 0..<11), (9, 0..<7), (5, 0..<8), (9, 3..<9), (8, 0..<8), (8, 0..<4), (4, 0..<8)]) func everyPieceHasPictureAndSound(seconds: Int, tones: Range<Int>) async throws {
         let source = try await clip(seconds: Double(seconds), tones: tones), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
         let ready = try await Studio().prepare(source, title: "Odd sound", into: folder), r = ready.details.renditions[0]

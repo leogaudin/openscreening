@@ -252,8 +252,8 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         guard let duration = segmentReport?.trackReports.first(where: { $0.mediaType == .video })?.duration.seconds, duration > 0 else { return }
         piece += data
         self.duration += duration
-        // The first two pieces are half as long: a player shows nothing before it has a whole one. Must match Cutter in mp4.rs.
-        if pieces.count < 2 || self.duration + 0.01 >= pieceLength { seal() }
+        // The first four pieces are half as long, so that a film starts soon. Must match Cutter in mp4.rs.
+        if pieces.count < 4 || self.duration + 0.01 >= pieceLength { seal() }
     }
 
     private func seal() {

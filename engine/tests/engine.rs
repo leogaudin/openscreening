@@ -223,7 +223,7 @@ fn a_film_starts_with_short_pieces() {
     let mut cutter = Cutter::new(4.);
     let mut pieces: Vec<_> = film.chunks(33).flat_map(|some| cutter.push(some)).collect();
     pieces.extend(cutter.finish());
-    assert_eq!(pieces.iter().map(|(_, seconds)| *seconds).collect::<Vec<_>>(), [2., 2., 4., 4., 3.]);
+    assert_eq!(pieces.iter().map(|(_, seconds)| *seconds).collect::<Vec<_>>(), [2., 2., 2., 2., 4., 3.]);
     assert_eq!([cutter.header, pieces.into_iter().flat_map(|(data, _)| data).collect()].concat(), film);
 }
 

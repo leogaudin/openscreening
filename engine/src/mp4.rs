@@ -9,7 +9,7 @@ pub fn codecs(header: &[u8], audio: bool) -> String {
 
 /// Cuts a stream of fragments, as ffmpeg writes it, into the file's header and pieces of a few seconds.
 /// Every fragment has to start with a key frame, and to hold picture and sound.
-/// The first two pieces are half as long: a player shows nothing before it has a whole one.
+/// The first four pieces are half as long: a player shows nothing before it has a whole one, and then needs a reserve soon.
 pub struct Cutter {
     length: f64,
     count: u32,
@@ -45,7 +45,7 @@ impl Cutter {
                     self.video = self.video.or_else(|| video(whole));
                 }
                 b"moof" => {
-                    let length = if self.count < 2 { self.length / 2. } else { self.length };
+                    let length = if self.count < 4 { self.length / 2. } else { self.length };
                     if self.seconds > 0. && self.seconds + 0.01 >= length {
                         self.count += 1;
                         done.push((std::mem::take(&mut self.piece), std::mem::take(&mut self.seconds)));
