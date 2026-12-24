@@ -1,0 +1,49 @@
+[package]
+name = "openscreening-engine"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+description = "Locks films, makes their pages, and keeps track of them. The apps are wrappers around it."
+
+[lib]
+name = "openscreening"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "screening"
+path = "src/screening/main.rs"
+required-features = ["cli"]
+
+[dependencies]
+any_ascii = "0.3"
+base64 = "0.23"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+# Encryption of our own. Without it, the app lends the engine that of its system (see system.rs).
+ring = { version = "0.17", optional = true }
+aes = { version = "0.9", optional = true }
+cbc = { version = "0.2", features = ["alloc"], optional = true }
+
+# Only the command line has a network of its own.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustix = { version = "1", features = ["fs", "process", "stdio"], optional = true }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"], optional = true }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"], optional = true }
+
+[features]
+default = ["cli"]
+encryption = ["dep:ring", "dep:aes", "dep:cbc"]
+cli = ["encryption", "dep:rustls", "dep:rustix", "dep:tungstenite", "dep:ureq"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+# Encryption is far too slow without optimisation.
+[profile.dev.package."*"]
+opt-level = 2

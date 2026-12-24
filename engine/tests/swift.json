@@ -1,0 +1,16 @@
+{
+  "chunk" : "CrrD9GqsFf9ap95td30u0B0cgNSKx4eIPYkXoYOI1LMn8tL/d7uKeDWSFp/vtyK5d0n5tOFh6YficDpl",
+  "details" : "NenBQlw5z3tI/cBTF5P5FWDnxuUBj5D6ESWJcl8y51sV/eAdZDaGAXAG3A5w28j3aDzqcaQ5c3Er528b",
+  "link" : "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw",
+  "lock" : {
+    "rounds" : 1000,
+    "salt" : "u4Ao8Vymdg+Fq4tPtH7J5w==",
+    "sealed" : "6YfO+HeeHMCdwk1PmbACDCz6TpBgSoYJGpJiaOA6piHZPajV0GLFjH1D/ta2cU299awRTLWvrdAkCa0t"
+  },
+  "master" : "AwoRGB8mLTQ7QklQV15lbHN6gYiPlp2kq7K5wMfO1dw=",
+  "password" : "café crème",
+  "piece" : "zbC4df9EVE/e3nHWsZ9DnSxq/MzS74q2BRjr6MhEIgLISIirC2kYMqgZ4/jRbe/d",
+  "signed" : "AWS4-HMAC-SHA256 Credential=AK/20261224/eu-west-1/s3/aws4_request, SignedHeaders=cache-control;content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=55bd4b13b869c3a7d8383848366f5f72f8ba76d5cb204672348f117bab90d2b1",
+  "text" : "WmFuemliYXIgMTk2NCwgdGhlIGxvbmcgd2F5IGhvbWU=",
+  "url" : "https://s3.example.com/base/films/%C3%A9t%C3%A9.files/a%20b.bin?a=b%2Fc&uploads="
+}

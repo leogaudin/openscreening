@@ -1,0 +1,507 @@
+use openscreening::captions::{Captions, web_vtt};
+use openscreening::film::{Access, Details, Door, Download, Piece, Prepared, Rendition, appeal, gzip, slug};
+use openscreening::ladder::{self, FilmInfo};
+use openscreening::library::{Film, Kind, Library, Place, Plan, Secrets};
+use openscreening::notes::{self, Note};
+use openscreening::storage::{Step, Storage, listing, tag, trouble};
+use openscreening::vault::{Lock, Vault};
+use openscreening::{Error, Result, base64_url, from_base64_url, relay, system, version};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+/// A folder that goes away with the test.
+struct Folder(PathBuf);
+impl Folder {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("engine-{}", base64_url(&system::random::<12>())));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Clone, Default)]
+struct ShortMemory(Arc<Mutex<HashMap<String, Vec<u8>>>>);
+impl Secrets for ShortMemory {
+    fn save(&self, name: &str, data: &[u8]) -> Result<()> {
+        self.0.lock().unwrap().insert(name.into(), data.into());
+        Ok(())
+    }
+    fn load(&self, name: &str) -> Option<Vec<u8>> {
+        self.0.lock().unwrap().get(name).cloned()
+    }
+    fn remove(&self, name: &str) {
+        self.0.lock().unwrap().remove(name);
+    }
+}
+
+// ---- Encryption
+
+/// Films of the first Mac version must still open, so the engine has to give the same bytes as its Swift code did.
+#[test]
+fn locks_like_the_first_version() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let made: serde_json::Value = serde_json::from_str(include_str!("swift.json")).unwrap();
+    let data = |name: &str| STANDARD.decode(made[name].as_str().unwrap()).unwrap();
+    let (vault, text) = (Vault::new(&data("master")).unwrap(), data("text"));
+    assert_eq!(vault.seal_piece(&text, 2, 300).unwrap(), data("piece"));
+    assert_eq!(vault.open_details(&data("details")).unwrap(), text);
+    assert_eq!(vault.open_chunk(&data("chunk"), "d-abc", 7).unwrap(), text);
+    let lock: Lock = serde_json::from_value(made["lock"].clone()).unwrap();
+    assert_eq!(lock.open(made["password"].as_str().unwrap()).unwrap(), vault.master);
+    assert_eq!(base64_url(&vault.master), made["link"]);
+}
+
+#[test]
+fn pieces_never_look_alike() {
+    let (vault, piece) = (Vault::default(), vec![7; 100_000]);
+    let a = vault.seal_piece(&piece, 0, 1).unwrap();
+    assert_eq!(a, vault.seal_piece(&piece, 0, 1).unwrap());
+    assert_eq!(a.len() % 16, 0);
+    for other in [vault.seal_piece(&piece, 0, 2), vault.seal_piece(&piece, 1, 1), Vault::default().seal_piece(&piece, 0, 1)] {
+        assert_ne!(a, other.unwrap());
+    }
+}
+
+#[test]
+fn tampering_and_swapping_are_noticed() {
+    let vault = Vault::default();
+    let mut details = vault.seal_details(b"Secret title").unwrap();
+    assert_eq!(vault.open_details(&details).unwrap(), b"Secret title");
+    details[20] ^= 1;
+    assert!(vault.open_details(&details).is_err() && vault.open_details(b"short").is_err());
+    let chunk = vault.seal_chunk(&[1, 2, 3], "d-a", 0).unwrap();
+    assert_eq!(vault.open_chunk(&chunk, "d-a", 0).unwrap(), [1, 2, 3]);
+    assert!(vault.open_chunk(&chunk, "d-a", 1).is_err() && vault.open_chunk(&chunk, "d-b", 0).is_err());
+}
+
+#[test]
+fn only_the_right_password_opens() {
+    let vault = Vault::default();
+    let lock = Lock::new(&vault.master, "café crème", 1000).unwrap();
+    // The same letters typed on another keyboard: e + combining accent.
+    for password in ["café crème", "cafe\u{301} cre\u{300}me"] {
+        assert_eq!(lock.open(password).unwrap(), vault.master);
+    }
+    assert_eq!(lock.open("cafe creme"), Err(Error::WrongPassword));
+    const { assert!(Lock::ROUNDS >= 600_000) };
+    // RFC 7914, section 11.
+    let key: String = Lock::key("passwd", b"salt", 1).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(key, "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+}
+
+#[test]
+fn the_secret_part_of_a_link_is_safe_in_an_address() {
+    for _ in 0..50 {
+        let text = relay::new_secret();
+        assert!(relay::is_secret(&text));
+        assert_eq!(base64_url(&from_base64_url(&text).unwrap()), text);
+    }
+    assert!(!relay::is_secret("short") && !relay::is_secret(&"é".repeat(43)));
+}
+
+// ---- Qualities
+
+#[test]
+fn a_film_keeps_its_own_size_and_is_never_enlarged() {
+    let sizes = |ultra, w, h| ladder::steps(ladder::size(w, h), ultra).iter().map(|s| s.size).collect::<Vec<_>>();
+    assert_eq!(sizes(false, 3840, 2160), [360, 720, 1080]);
+    assert_eq!(sizes(true, 3840, 2160), [360, 720, 1080, 2160]);
+    // Wide screen, 4:3 and phone films fill the same frame as 1920 × 1080.
+    for (w, h) in [(1920, 800), (1440, 1080), (1080, 1920)] {
+        assert_eq!(sizes(false, w, h), [360, 720, 1080]);
+    }
+    // In-between sizes stay as they are, without a near copy below.
+    assert_eq!(sizes(false, 1280, 800), [360, 800]);
+    assert_eq!(sizes(true, 2560, 1440), [360, 720, 1080, 1440]);
+    assert_eq!(sizes(false, 320, 240), [240]);
+}
+
+#[test]
+fn a_smaller_picture_gets_fewer_bits() {
+    let film = |width, height, frame_rate| FilmInfo { duration: 60., width, height, frame_rate, has_audio: true };
+    assert_eq!(ladder::bytes(&film(1920, 1080, 24.), false), 11_800_000 * 60 / 8);
+    assert_eq!(ladder::bytes(&film(640, 360, 24.), false), 800_000 * 60 / 8);
+    let top = |film| ladder::outputs(&film, false).pop().unwrap();
+    let (wide, full, fast) = (top(film(1920, 800, 24.)), top(film(1920, 1080, 24.)), top(film(1920, 1080, 60.)));
+    assert_eq!((wide.width, wide.height, full.width, full.height), (1920, 800, 1920, 1080));
+    assert!(wide.bitrate < full.bitrate && full.bitrate == 7_500_000 && fast.bitrate == 11_250_000);
+}
+
+#[test]
+fn a_picture_makes_a_better_cover_than_a_title_card() {
+    let picture = |draw: fn(usize, usize) -> [u8; 3]| -> Vec<u8> {
+        (0..54 * 96).flat_map(|i| { let [r, g, b] = draw(i % 96, i / 96); [r, g, b, 0] }).collect()
+    };
+    let black = picture(|_, _| [0, 0, 0]);
+    let titles = picture(|x, y| if (30..66).contains(&x) && (25..30).contains(&y) { [255; 3] } else { [0; 3] });
+    let scene = picture(|x, y| if (4..50).contains(&y) { [(x * 255 / 96) as u8, 102, 64] } else { [0; 3] });
+    assert!(appeal(&scene) > appeal(&titles) && appeal(&titles) > appeal(&black));
+}
+
+// ---- Pages
+
+fn film(folder: &Folder) -> Prepared {
+    let pieces = vec![Piece { offset: 0, length: 600, duration: 4. }, Piece { offset: 600, length: 400, duration: 2. }];
+    let details = Details {
+        title: "Zanzibar 1964".into(),
+        by: String::new(),
+        note: String::new(),
+        duration: 6.,
+        width: 1920,
+        height: 1080,
+        frame_rate: 25.,
+        asks_for_notes: true,
+        poster: vec![1],
+        captions: vec![Captions::new("film.fr.srt", "1\n00:00:01,500 --> 00:00:02,000\nsecret words").unwrap()],
+        renditions: vec![Rendition::new("1080.bin".into(), 1920, 1080, b"....avcC\x01\x64\x00\x28".to_vec(), true, pieces)],
+        downloads: vec![],
+    };
+    std::fs::write(folder.0.join("1080.bin"), system::random::<1000>()).unwrap();
+    Prepared { slug: "abcdefgh2345".into(), folder: folder.0.clone(), vault: Vault::default(), details }
+}
+
+#[test]
+fn a_rendition_knows_its_numbers() {
+    let r = film(&Folder::new()).details.renditions.remove(0);
+    assert_eq!((r.codecs.as_str(), r.peak, r.average, r.bytes()), ("avc1.640028,mp4a.40.2", 1600, 1333, 1000));
+}
+
+#[test]
+fn a_closed_page_says_nothing_about_the_film() {
+    let folder = Folder::new();
+    let film = film(&folder);
+    for access in [Access::Link, Access::Password("a good password".into())] {
+        let page = film.page(&Door::new(&access, &film.vault).unwrap(), None).unwrap();
+        for secret in ["Zanzibar", "secret", &base64_url(&film.vault.master)[..40]] {
+            assert!(!page.contains(secret), "{secret}");
+        }
+        assert!(!film.sealed(&Door::new(&access, &film.vault).unwrap()).unwrap().contains("\"key\""));
+        assert!(page.contains("<title>Private screening</title>") && page.contains("noindex"));
+        assert_eq!(page.contains("\"lock\""), access != Access::Link);
+    }
+}
+
+#[test]
+fn an_open_page_has_a_preview_that_a_title_cant_break() {
+    let folder = Folder::new();
+    let mut film = film(&folder);
+    film.details.title = "100 %FILM% <b> </script>".into();
+    film.details.note = "Say \"hi\" & bye".into();
+    let page = film.page(&Door::Open, Some("https://films.test/abcdefgh2345")).unwrap();
+    assert!(page.contains("<title>100 %FILM% &lt;b&gt; &lt;/script&gt;</title>"));
+    assert!(page.contains("og:description\" content=\"Say &quot;hi&quot; &amp; bye\""));
+    assert!(page.contains("og:image\" content=\"https://films.test/abcdefgh2345.files/cover.jpg\""));
+    let json = page.split_once("id=\"film\">").unwrap().1.split_once("</script>").unwrap().0;
+    let sealed: serde_json::Value = serde_json::from_str(json).unwrap();
+    assert_eq!(sealed["title"], film.details.title);
+    assert_eq!(sealed["files"], "abcdefgh2345.files");
+}
+
+#[test]
+fn names_are_readable_and_unique() {
+    let (a, b) = (slug("L'Été à Málaga — Director’s Cut"), slug("L'Été à Málaga — Director’s Cut"));
+    assert!(a.starts_with("l-ete-a-malaga-director-s-") && a != b, "{a}");
+    assert!(slug("東京").is_ascii() && slug("").len() == 12 && slug("!!!").len() == 12);
+}
+
+#[test]
+fn gzip_opens_again() {
+    use std::io::Read;
+    let (text, mut out) = ("screening ".repeat(5000), String::new());
+    flate2::read::GzDecoder::new(&gzip(text.as_bytes()).unwrap()[..]).read_to_string(&mut out).unwrap();
+    assert_eq!(out, text);
+}
+
+// ---- Library
+
+struct Shelf {
+    folder: Folder,
+    library: Library,
+    ready: Prepared,
+    video: Vec<u8>,
+}
+
+impl Shelf {
+    fn new() -> Self {
+        let folder = Folder::new();
+        let library = Library::open(folder.0.join("library"), Box::new(ShortMemory::default())).unwrap();
+        let ready = film(&folder);
+        let video = std::fs::read(folder.0.join("1080.bin")).unwrap();
+        Self { folder, library, ready, video }
+    }
+    fn host(&self, access: Access) -> Film {
+        self.library.host(&self.ready, &access, "https://relay.test/mac/abcdefgh2345").unwrap()
+    }
+    fn page(&self) -> serde_json::Value {
+        serde_json::from_slice(&self.read("film.json").unwrap()).unwrap()
+    }
+    fn read(&self, file: &str) -> Option<Vec<u8>> {
+        self.library.find(file, "abcdefgh2345").map(|f| f.read(0..f.size).unwrap())
+    }
+    fn finish(&self, plan: Result<Plan>) -> Film {
+        let plan = plan.unwrap();
+        assert!(plan.steps.is_empty());
+        self.library.finish(plan.change).unwrap()
+    }
+}
+
+#[test]
+fn the_shelf_has_only_locked_files_of_its_films() {
+    let shelf = Shelf::new();
+    let film = shelf.host(Access::Link);
+    let secret = base64_url(&shelf.ready.vault.master);
+    assert_eq!((film.place, shelf.library.link(&film)), (Place::Here, format!("https://relay.test/mac/abcdefgh2345#{secret}")));
+    let page = String::from_utf8(shelf.read("film.json").unwrap()).unwrap();
+    assert!(page.contains("\"details\"") && !page.contains("Zanzibar") && !page.contains("\"key\"") && !page.contains(&secret));
+    assert_eq!(shelf.library.find("1080.bin", &film.slug).unwrap().read(10..20).unwrap(), shelf.video[10..20]);
+    for file in ["../library.json", "..", ".hidden", "", ".", "720.bin", "a.b.c", "1080.", "film.json/", "Film.json"] {
+        assert!(shelf.library.find(file, &film.slug).is_none(), "{file}");
+    }
+    assert!(shelf.library.find("1080.bin", "other").is_none() && shelf.library.find("library.json", "").is_none());
+    assert!(shelf.library.find("1080.bin", &film.slug).unwrap().read(990..1001).is_err());
+    shelf.finish(shelf.library.remove(&film.id));
+    assert!(shelf.library.find("1080.bin", &film.slug).is_none() && shelf.library.films().is_empty());
+    assert!(!shelf.folder.0.join("library/abcdefgh2345.files").exists());
+}
+
+#[test]
+fn only_a_film_for_anyone_tells_the_relay_its_key_title_and_cover() {
+    let shelf = Shelf::new();
+    let id = shelf.host(Access::Link).id;
+    let open = shelf.finish(shelf.library.open_for(&id, &Access::Open));
+    assert_eq!((shelf.page()["title"].as_str(), shelf.library.link(&open)), (Some("Zanzibar 1964"), open.page.clone()));
+    assert!(shelf.page()["key"].is_string());
+    assert_eq!(shelf.read("cover.jpg"), Some(vec![1]));
+    for (access, kind) in [(Access::Link, Kind::Link), (Access::Password("four short words".into()), Kind::Password)] {
+        assert_eq!(shelf.finish(shelf.library.open_for(&id, &access)).kind, kind);
+        assert!(["key", "title", "note"].iter().all(|name| shelf.page()[name].is_null()));
+        assert!(shelf.read("cover.jpg").is_none());
+    }
+}
+
+#[test]
+fn downloads_are_locked_and_come_back_whole() {
+    for size in [0, 1, Download::CHUNK, Download::CHUNK + 1, 3 * Download::CHUNK - 5] {
+        let shelf = Shelf::new();
+        let film = shelf.host(Access::Password("four short words".into()));
+        let (path, data) = (shelf.folder.0.join("Final cut.mov"), (0..size).map(|i| ((i * 31) >> 3) as u8).collect::<Vec<_>>());
+        std::fs::write(&path, &data).unwrap();
+        let film = shelf.finish(shelf.library.offer(&film.id, &path));
+        // The original may go: viewers get the copy.
+        std::fs::remove_file(&path).unwrap();
+        let download = shelf.library.details(&film).unwrap().downloads.remove(0);
+        assert_eq!((download.name.as_str(), download.size, film.kind, film.bytes), ("Final cut.mov", size, Kind::Password, 1000 + size));
+        let shelved = shelf.library.find(&download.id, &film.slug).unwrap();
+        assert_eq!(shelved.size, Download::sealed_size(size));
+        let chunks = (0..size.div_ceil(Download::CHUNK)).map(|i| {
+            let start = i * Download::SEALED;
+            let sealed = shelved.read(start..(start + Download::SEALED).min(shelved.size)).unwrap();
+            shelf.ready.vault.open_chunk(&sealed, &download.id, i).unwrap()
+        });
+        assert!(chunks.flatten().eq(data));
+        assert!(size == 0 || shelved.read(1..2) == Err(Error::BadRange));
+        let film = shelf.finish(shelf.library.withdraw(&film.id, &download.id));
+        assert!(shelf.library.details(&film).unwrap().downloads.is_empty() && shelf.library.find(&download.id, &film.slug).is_none());
+        assert_eq!((film.bytes, film.kind), (1000, Kind::Password));
+    }
+}
+
+#[test]
+fn a_film_in_a_storage_changes_there_first() {
+    let shelf = Shelf::new();
+    let names = |steps: &[Step]| -> Vec<String> {
+        let name = |step: &Step| match step {
+            Step::Put { key, .. } => format!("put {key}"),
+            Step::PutFile { key, size, .. } => format!("file {key} {size}"),
+            Step::Delete { key } => format!("delete {key}"),
+            Step::DeleteAll { prefix } => format!("delete all {prefix}"),
+        };
+        steps.iter().map(name).collect()
+    };
+    let page = "https://films.test/abcdefgh2345";
+    let upload = shelf.ready.upload(&Door::Open, page).unwrap();
+    assert_eq!(names(&upload), ["file abcdefgh2345.files/1080.bin 1000", "put abcdefgh2345.files/cover.jpg", "put abcdefgh2345"]);
+    let film = shelf.library.add(&shelf.ready, &Access::Open, page).unwrap();
+    assert!(shelf.library.find("1080.bin", &film.slug).is_none());
+
+    let close = shelf.library.open_for(&film.id, &Access::Link).unwrap();
+    assert_eq!(names(&close.steps), ["put abcdefgh2345", "delete abcdefgh2345.files/cover.jpg"]);
+    // Nothing has changed until the storage has.
+    assert_eq!(shelf.library.film(&film.id).unwrap().kind, Kind::Open);
+    assert_eq!(shelf.library.finish(close.change).unwrap().kind, Kind::Link);
+
+    let file = shelf.folder.0.join("a.txt");
+    std::fs::write(&file, "hello").unwrap();
+    let offer = shelf.library.offer(&film.id, &file).unwrap();
+    let Step::PutFile { key, path, size: 33, temporary: true } = &offer.steps[0] else { panic!("{:?}", offer.steps[0]) };
+    let id = key.strip_prefix("abcdefgh2345.files/").unwrap();
+    assert_eq!(shelf.ready.vault.open_chunk(&std::fs::read(path).unwrap(), id, 0).unwrap(), b"hello");
+    std::fs::remove_file(path).unwrap();
+    let id = id.to_owned();
+    shelf.library.finish(offer.change).unwrap();
+    let withdraw = shelf.library.withdraw(&film.id, &id).unwrap();
+    assert_eq!(names(&withdraw.steps).last().unwrap(), &format!("delete abcdefgh2345.files/{id}"));
+    let remove = shelf.library.remove(&film.id).unwrap();
+    assert_eq!(names(&remove.steps), ["delete abcdefgh2345", "delete all abcdefgh2345.files/"]);
+    shelf.library.finish(remove.change).unwrap();
+    assert!(shelf.library.films().is_empty());
+}
+
+#[test]
+fn films_are_remembered_without_their_keys_and_get_new_links() {
+    let shelf = Shelf::new();
+    let (film, folder) = (shelf.host(Access::Link), shelf.folder.0.join("library"));
+    shelf.library.move_to("https://own.test/me/").unwrap();
+    let again = Library::open(&folder, Box::new(ShortMemory::default())).unwrap();
+    assert_eq!((again.films()[0].id.clone(), again.films()[0].page.as_str()), (film.id, "https://own.test/me/abcdefgh2345"));
+    let secret = base64_url(&shelf.ready.vault.master);
+    for file in std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path()).filter(|p| p.is_file()) {
+        assert!(!std::fs::read_to_string(&file).unwrap().contains(&secret[..40]), "{file:?}");
+    }
+    // Another program sees the change: here the first library removes the film that the second one shows.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    shelf.finish(shelf.library.remove(&shelf.library.films()[0].id));
+    assert!(again.films().is_empty());
+}
+
+#[test]
+fn reads_the_list_of_the_first_version_and_refuses_a_damaged_one() {
+    let folder = Folder::new();
+    let list = r#"[{"slug":"a-1","added":788918400.5,"bytes":1000,"id":"0D6E3B0C-3B0A-4C36-8E5F-0A1B2C3D4E5F","kind":"password","duration":1.5,"title":"A",
+        "page":"https:\/\/x.test\/a-1","place":"mac","lock":{"rounds":600000,"salt":"AAAA","sealed":"AAAA"}}]"#;
+    std::fs::write(folder.0.join("library.json"), list).unwrap();
+    let film = Library::open(&folder.0, Box::new(ShortMemory::default())).unwrap().films().remove(0);
+    assert_eq!((film.kind, film.place, film.page.as_str()), (Kind::Password, Place::Here, "https://x.test/a-1"));
+    assert!(serde_json::to_string(&film).unwrap().contains("\"lock\":{\"rounds\":600000"));
+    std::fs::write(folder.0.join("library.json"), "[{").unwrap();
+    assert!(Library::open(&folder.0, Box::new(ShortMemory::default())).is_err());
+}
+
+// ---- Storage
+
+fn storage(endpoint: &str) -> Storage {
+    let text = |s: &str| s.to_owned();
+    Storage { endpoint: text(endpoint), region: text("garage"), bucket: text("films"), access_key: text("a"), secret_key: text("b"), session_token: None, public_base: text("https://films.test/") }
+}
+
+#[test]
+fn addresses_are_escaped_once() {
+    let query = BTreeMap::from([("uploadId".to_owned(), "a+b/c=".to_owned())]);
+    let r = storage("http://localhost:3900").sign("PUT", "été.files/a b.bin", &query, &BTreeMap::new(), b"", 0);
+    assert_eq!(r.url, "http://localhost:3900/films/%C3%A9t%C3%A9.files/a%20b.bin?uploadId=a%2Bb%2Fc%3D");
+    assert_eq!(r.headers["x-amz-date"], "19700101T000000Z");
+    assert!(r.headers["authorization"].contains("Credential=a/19700101/garage/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date,"));
+    assert_eq!(storage("https://x.test/base/").sign("GET", "", &BTreeMap::new(), &BTreeMap::new(), b"", 0).url, "https://x.test/base/films");
+    assert_eq!(storage("").link("a b"), "https://films.test/a%20b");
+}
+
+/// Amazon has accepted the signatures of the first version.
+#[test]
+fn signs_like_the_first_version() {
+    let made: serde_json::Value = serde_json::from_str(include_str!("swift.json")).unwrap();
+    let mut s = storage("https://s3.example.com/base");
+    (s.region, s.access_key, s.secret_key, s.session_token) = ("eu-west-1".into(), "AK".into(), "s/e+c".into(), Some("tok".into()));
+    let query = BTreeMap::from([("uploads".into(), "".into()), ("a".into(), "b/c".into())]);
+    let r = s.sign("POST", "été.files/a b.bin", &query, &BTreeMap::from([("cache-control".into(), "no-cache".into())]), b"Zanzibar 1964, the long way home", 1_798_099_200);
+    assert_eq!((r.url.as_str(), r.headers["authorization"].as_str()), (made["url"].as_str().unwrap(), made["signed"].as_str().unwrap()));
+}
+
+#[test]
+fn a_body_always_has_a_signed_type_and_a_right_date() {
+    let s = storage("https://s3.example.com");
+    let r = s.sign("PUT", "x", &BTreeMap::new(), &BTreeMap::new(), b"x", 1_369_353_600);
+    assert_eq!(r.headers["x-amz-date"], "20130524T000000Z");
+    // Without a content type the system adds its own, and Amazon answers SignatureDoesNotMatch.
+    assert_eq!(r.headers["content-type"], "application/octet-stream");
+    assert!(r.headers["authorization"].contains("SignedHeaders=content-type;host;"));
+    for (now, text) in [(951_782_399, "20000228T235959Z"), (951_868_799, "20000229T235959Z"), (1_798_099_200, "20261224T080000Z"), (4_107_542_400, "21000301T000000Z")] {
+        assert_eq!(s.sign("GET", "", &BTreeMap::new(), &BTreeMap::new(), b"", now).headers["x-amz-date"], text);
+    }
+}
+
+#[test]
+fn answers_of_a_storage_are_readable() {
+    let list = listing("<R><Contents><Key>a&amp;b</Key><Size>5</Size></Contents><Contents><Key>c</Key><Size>7</Size></Contents><NextContinuationToken>n=</NextContinuationToken></R>");
+    assert_eq!((list.files, list.next), (BTreeMap::from([("a&b".into(), 5), ("c".into(), 7)]), Some("n=".into())));
+    assert_eq!(tag("Code", "<Error><Code>NoSuchBucket</Code></Error>").unwrap(), "NoSuchBucket");
+    assert_eq!(trouble(404, "<Error><Code>NoSuchBucket</Code></Error>").to_string(), "The bucket does not exist.");
+    assert_eq!(trouble(500, "").to_string(), "The storage answered with an error (500).");
+}
+
+// ---- Relay
+
+#[test]
+fn ranges_stay_inside_the_file() {
+    let range = relay::range;
+    assert_eq!(range(Some("bytes=0-99"), 1000), Some(0..100));
+    assert_eq!(range(Some("bytes=900-"), 1000), Some(900..1000));
+    assert_eq!(range(Some("bytes=900-5000"), 1000), Some(900..1000));
+    assert_eq!(range(None, 1000), Some(0..1000));
+    assert_eq!(range(Some("bytes=0-"), 5 << 30), Some(0..relay::MOST));
+    for text in ["bytes=1000-", "bytes=5-2", "bytes=-5", "bytes=99999999999999999999-", "bytes=+1-2", "0-5", "bytes=1"] {
+        assert_eq!(range(Some(text), 1000), None, "{text}");
+    }
+    assert_eq!(range(None, relay::MOST + 1), None);
+    let question = relay::Question { id: "1".into(), film: "f".into(), file: "a".into(), range: Some("bytes=2-4".into()) };
+    assert_eq!(question.answer(10), Some((2..5, Some("bytes 2-4/10".into()))));
+}
+
+// ---- Captions, notes, versions
+
+#[test]
+fn srt_becomes_web_vtt() {
+    let vtt = web_vtt("\u{FEFF}1\r\n00:00:01,500 --> 00:00:02,000\r\nHello, you\r\n").unwrap();
+    assert_eq!(vtt, "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.000\nHello, you\n");
+    assert_eq!(web_vtt("just text"), Err(Error::NotCaptions));
+    for (name, language, label) in
+        [("film.fr.srt", "fr", "French"), ("film.srt", "en", "English"), ("a.final.vtt", "en", "English"), ("a.pt-BR.vtt", "pt-BR", "Portuguese (BR)"), ("de.srt", "en", "English")]
+    {
+        let captions = Captions::new(name, "WEBVTT").unwrap();
+        assert_eq!((captions.language.as_str(), captions.label.as_str()), (language, label), "{name}");
+    }
+}
+
+fn plain(notes: &[Note]) -> Vec<String> {
+    notes.iter().map(|n| format!("{}|{}|{}", n.time, n.text, n.author)).collect()
+}
+
+#[test]
+fn reads_notes_as_the_player_and_people_write_them() {
+    let player = "Notes on “The Long Way Home”\n\n0:14.28  The title is too small\n1:02:03.50  Love this cut\n— Anna\n";
+    assert_eq!(plain(&notes::parse(player)), ["14.28|The title is too small|Anna", "3723.5|Love this cut|Anna"]);
+    let people = "Hi! Some thoughts:\n\n> 0:05 - music too loud\n> and it starts too early\n* 1:30: can we lose this shot?\n- 12:01,5 typo in \"Barcelone\"\n\nThe meeting is at 15:30 tomorrow.\n";
+    let read = ["5|music too loud and it starts too early|", "90|can we lose this shot?|", "721.5|typo in \"Barcelone\" The meeting is at 15:30 tomorrow.|"];
+    assert_eq!(plain(&notes::parse(people)), read);
+    assert_eq!(plain(&notes::parse("0:01 a\n— Anna\n\nNotes on “x”\n0:02 b\n— Bo\n0:03 -5 dB")), ["1|a|Anna", "2|b|Bo", "3|-5 dB|"]);
+    for nothing in ["Looks great, ship it!", "0:75 not a time", "0:5 short", "10 things", "", "0:05", "1:2:3:04 x", "— Anna"] {
+        assert!(notes::parse(nothing).is_empty(), "{nothing}");
+    }
+}
+
+#[test]
+fn notes_become_markers_and_rows() {
+    assert_eq!(notes::timecode(14.28, 25., 1), "01:00:14:07");
+    assert_eq!(notes::timecode(0., 24., 0), "00:00:00:00");
+    // One minute of 23.976 film holds 1439 frames, so its last second is one frame short of a minute.
+    assert_eq!(notes::timecode(60., 24000. / 1001., 1), "01:00:59:23");
+    let edl = "TITLE: Cut 4\nFCM: NON-DROP FRAME\n\n001  001      V     C        01:00:01:00 01:00:01:01 01:00:01:00 01:00:01:01  \n |C:ResolveColorYellow |M:Bo: first |D:1\n\n002  001      V     C        01:00:02:00 01:00:02:01 01:00:02:00 01:00:02:01  \n |C:ResolveColorYellow |M:later / really |D:1\n";
+    assert_eq!(notes::resolve(&[Note::new(2., "later | really", ""), Note::new(1., "first", "Bo")], "Cut 4", 25., 1), edl.replace('\n', "\r\n"));
+    let csv = notes::csv(&[Note::new(1., "=HYPERLINK(\"x\")", "A, B")], 25., 1);
+    assert_eq!(csv, "Timecode,Seconds,Note,From\n01:00:01:00,1.00,\"'=HYPERLINK(\"\"x\"\")\",\"A, B\"\n");
+}
+
+#[test]
+fn knows_newer_versions() {
+    for (new, current) in [("0.2", "0.1.0"), ("0.10", "0.9"), ("1.0.1", "1.0")] {
+        assert!(version::is_newer(new, current), "{new} {current}");
+    }
+    for (new, current) in [("1.0", "1.0.0"), ("0.9", "0.10"), ("", "0.1"), ("2", "1.0"), ("9.9; rm", "1.0"), ("1.0-beta", "0.9"), ("1.", "0.9"), ("+1.0", "0.9")] {
+        assert!(!version::is_newer(new, current), "{new} {current}");
+    }
+}
