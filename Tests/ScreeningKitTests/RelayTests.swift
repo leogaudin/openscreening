@@ -145,3 +145,46 @@ private struct Shelf {
         await #expect(throws: Relay.Failure.self) { try await Relay(address: relay.address.appending(path: "nothing"), secret: try Relay.newSecret()).account() }
     }
 }
+
+/// A relay that breaks the line a moment after it was asked for a sign of life: with a reset, as when a network goes away.
+private func breakingRelay() throws -> (socket: Int32, address: URL) {
+    let server = socket(AF_INET, SOCK_STREAM, 0)
+    var address = sockaddr_in(sin_len: 16, sin_family: sa_family_t(AF_INET), sin_port: 0, sin_addr: in_addr(s_addr: inet_addr("127.0.0.1")), sin_zero: (0, 0, 0, 0, 0, 0, 0, 0)), size: socklen_t = 16
+    let isOpen = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(server, $0, 16) == 0 && listen(server, 50) == 0 && getsockname(server, $0, &size) == 0 }
+    }
+    try #require(isOpen)
+    Thread.detachNewThread {
+        while case let line = accept(server, nil, nil), line >= 0 {
+            Thread.detachNewThread {
+                var bytes = [UInt8](repeating: 0, count: 9000), now = linger(l_onoff: 1, l_linger: 0)
+                let request = String(decoding: bytes[..<max(0, read(line, &bytes, 9000))], as: UTF8.self)
+                let key = request.firstMatch(of: /(?i)sec-websocket-key: (\S+)/)?.1 ?? ""
+                let accepted = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8))).base64EncodedString()
+                let answer = Array("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: \(accepted)\r\n\r\n".utf8)
+                _ = write(line, answer, answer.count)
+                _ = read(line, &bytes, 9000)
+                usleep(5000)
+                setsockopt(line, SOL_SOCKET, SO_LINGER, &now, 8)
+                close(line)
+            }
+        }
+    }
+    return (server, URL(string: "ws://127.0.0.1:\(UInt16(bigEndian: address.sin_port))")!)
+}
+
+@Test func aLineThatBreaksWhileItIsClosedIsNoTrouble() async throws {
+    let relay = try breakingRelay()
+    defer { close(relay.socket) }
+    await withTaskGroup { group in
+        for i in 0..<600 {
+            group.addTask {
+                let line = URLSession.shared.webSocketTask(with: relay.address)
+                line.resume()
+                line.receive { _ in }
+                await #expect(throws: (any Error).self) { try await line.ping(within: .microseconds(4000 + i * 10)) }
+            }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+}

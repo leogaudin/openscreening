@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What this Mac has at a relay.
 public struct RelayAccount: Codable, Sendable, Equatable {
@@ -206,14 +207,16 @@ private actor Desk {
 
 extension URLSessionWebSocketTask {
     /// Fails when the other side doesn't answer in time. Cancelling the connection answers the ping with an error.
-    fileprivate func ping(within limit: Duration) async throws {
+    func ping(within limit: Duration) async throws {
         let alarm = Task {
             try await Task.sleep(for: limit)
             cancel(with: .goingAway, reason: nil)
         }
         defer { alarm.cancel() }
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, any Error>) in
-            sendPing { error in if let error { done.resume(throwing: error) } else { done.resume() } }
+            // Apple calls back twice when the line breaks while it is being closed. Only the first time counts.
+            let waiting = OSAllocatedUnfairLock<CheckedContinuation<Void, any Error>?>(initialState: done)
+            sendPing { error in waiting.withLock { $0.take() }?.resume(with: error.map(Result.failure) ?? .success(())) }
         }
     }
 }
