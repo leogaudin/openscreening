@@ -4,7 +4,7 @@
 
 ## Who we are
 
-[[Name]], [[address]], [[tax number]]. Write to us at [[e-mail address]].
+Léo Gaudin, [[address]], [[tax number]]. Write to us at [support@openscreening.app](mailto:support@openscreening.app).
 
 ## What you get
 
