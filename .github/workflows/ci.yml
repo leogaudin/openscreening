@@ -1,4 +1,4 @@
-# The same as `make ci`, and the image for servers.
+# The same as `make ci`, and the images for servers.
 name: CI
 
 on:
@@ -25,6 +25,13 @@ jobs:
         with: { node-version: 24 }
       - name: Test
         run: make test-relay
+      - name: Start it the way the manual says
+        working-directory: relay
+        env: { DOMAIN: localhost, ACCESS_KEY: a-long-password }
+        run: |
+          docker compose up -d --build
+          curl -skf --retry 20 --retry-delay 1 --retry-all-errors https://localhost/v1/account \
+            -H "x-access-key: $ACCESS_KEY" -H "authorization: Bearer $(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
   engine:
     name: Engine on ${{ matrix.on }}
     strategy:

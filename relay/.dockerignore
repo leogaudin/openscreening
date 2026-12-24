@@ -2,4 +2,5 @@
 !package.json
 !package-lock.json
 !relay.capnp
+!start.sh
 !src
