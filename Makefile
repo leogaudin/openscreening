@@ -10,7 +10,7 @@ page:       ## Put the player page together from web/
 	@python3 web/build.py
 
 check-page: page ## Fail if the player page was not rebuilt after a change
-	@git diff --exit-code --stat -- Sources/ScreeningKit/Resources/player.html relay/src/player.html
+	@git diff --exit-code --stat -- engine/src/player.html relay/src/player.html
 
 project:    ## Generate the Xcode project (needs XcodeGen)
 	@cd App && xcodegen generate --quiet
