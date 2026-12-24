@@ -15,7 +15,9 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::collections::HashSet;
 use std::env;
+use std::fs::DirBuilder;
 use std::io::{IsTerminal, Read, Write, stderr, stdin, stdout};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -470,7 +472,7 @@ fn remember_to_clean(folder: &Path) {
 /// A folder for work in progress.
 fn scratch() -> Result<PathBuf, Failure> {
     let folder = env::temp_dir().join(format!("screening-{}", tail()));
-    std::fs::create_dir(&folder)?;
+    DirBuilder::new().mode(0o700).create(&folder)?;
     remember_to_clean(&folder);
     Ok(folder)
 }

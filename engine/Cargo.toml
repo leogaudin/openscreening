@@ -17,6 +17,7 @@ required-features = ["cli"]
 
 [[test]]
 name = "engine"
+path = "tests/engine.rs" # Without it, the image could not be built: the tests are not in there.
 required-features = ["encryption"]
 
 [dependencies]

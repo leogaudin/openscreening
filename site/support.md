@@ -1,6 +1,6 @@
 # Support
 
-Write to [support@opencaptions.app](mailto:support@opencaptions.app). A person answers, usually within two days.
+Write to [support@opencaptions.app](mailto:support@opencaptions.app).
 
 It helps to say which version you have (**OpenScreening > About OpenScreening**), what you did, and what you saw. Don't send the
 link to a private film: whoever has it can watch.

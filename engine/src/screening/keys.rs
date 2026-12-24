@@ -3,18 +3,23 @@
 use openscreening::Result;
 use openscreening::library::Secrets;
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, DirBuilder, OpenOptions, Permissions};
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// Files to download lie in the library as they are. So a new folder is closed to the other users of a server.
+pub fn private_folder(folder: &Path) -> Result<()> {
+    Ok(DirBuilder::new().recursive(true).mode(0o700).create(folder)?)
+}
 
 #[derive(Clone)]
 pub struct Files(PathBuf);
 
 impl Files {
     pub fn new(folder: PathBuf) -> Result<Self> {
-        fs::create_dir_all(&folder)?;
+        private_folder(&folder)?;
         fs::set_permissions(&folder, Permissions::from_mode(0o700))?;
         Ok(Self(folder))
     }

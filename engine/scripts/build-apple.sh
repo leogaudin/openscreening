@@ -12,6 +12,8 @@ xcodebuild -version >/dev/null 2>&1 || die "Install Xcode, then: sudo xcode-sele
 command -v cargo >/dev/null || die "Install Rust first: https://rustup.rs"
 
 export MACOSX_DEPLOYMENT_TARGET=15.0
+# Error messages name source files: without the folders of this Mac.
+export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-prefix=$PWD=engine"
 own=$(cargo tree --quiet --locked --no-default-features --edges normal --prefix none | grep -E '^(ring|aws-lc|aes|sha2|rustls|openssl)' || true)
 [ -z "$own" ] || die "The Mac app must not contain encryption of its own: $own"
 cargo rustc --quiet --release --locked --lib --crate-type staticlib --no-default-features --target $TARGET
