@@ -383,7 +383,8 @@ function show(details) {
   let hls;
   const source = playlist(details);
   if (Hls.isSupported()) {
-    hls = new Hls({ capLevelToPlayerSize: true, startLevel: -1, abrEwmaDefaultEstimate: 4e6 });
+    // iPhones open the video only at the tap. The beginning is loaded before that, so that nobody waits for it then.
+    hls = new Hls({ capLevelToPlayerSize: true, startLevel: -1, abrEwmaDefaultEstimate: 4e6, startFragPrefetch: true });
     hls.on(Hls.Events.ERROR, (_, e) => {
       if (!e.fatal) return;
       if (e.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError();
