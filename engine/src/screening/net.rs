@@ -185,6 +185,7 @@ fn listen(mut line: Line, ask: &mpsc::SyncSender<Question>) -> Result<(), Failur
                 line.send(Message::Ping(Default::default()))?;
                 is_waiting = true;
             }
+            Err(tungstenite::Error::Io(e)) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => return Ok(()),
             Err(error) => return Err(error.into()),
         }

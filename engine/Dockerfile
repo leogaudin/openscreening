@@ -8,7 +8,7 @@ COPY src src
 RUN cargo build --release --locked && mv target/release/screening / && rm -r target
 
 FROM alpine:3.23
-RUN apk add --no-cache ffmpeg && mkdir /films && chown nobody /films
+RUN apk add --no-cache ffmpeg && mkdir -m 700 /films && chown nobody /films
 COPY --from=build /screening /usr/local/bin/
 USER nobody
 ENV SCREENING_HOME=/films

@@ -273,6 +273,9 @@ fn add(order: Order) -> Result<(), Failure> {
 
 fn serve() -> Result<(), Failure> {
     let (library, relay) = (library()?, relay()?);
+    let count = library.films().iter().filter(|film| film.place == Place::Here).count();
+    let films = if count == 1 { "film" } else { "films" };
+    done(&format!("Showing {count} {films} through {}. New ones join by themselves.", relay.address));
     stay(&relay, &library);
     Ok(())
 }
@@ -324,7 +327,7 @@ fn offer(name: &str, file: &Path) -> Result<(), Failure> {
     let library = library()?;
     let film = find(&library, name)?;
     net::carry_out(library.offer(&film.id, file)?, &library, bucket, |share| progress("Uploading", share))?;
-    done(&format!("Viewers of {} can save {}", film.title, file.display()));
+    done(&format!("Viewers of {} can save {}", film.title, file.file_name().unwrap_or_default().display()));
     Ok(())
 }
 

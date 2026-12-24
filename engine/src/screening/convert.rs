@@ -36,7 +36,7 @@ struct Source {
     audio: Vec<u64>,
     /// The frames per second to make, as a fraction.
     rate: (u64, u64),
-    /// Set for HDR: what the film does not say about its colours, as options for zscale.
+    /// Set for HDR: the filter that adds what the film does not say about its colours.
     hdr: Option<String>,
 }
 
@@ -113,8 +113,10 @@ fn inspect(film: &Path) -> Result<Source, Failure> {
     }
     let hdr = matches!(video["color_transfer"].as_str(), Some("smpte2084" | "arib-std-b67")).then(|| {
         // Without these labels the film can't be converted. HDR nearly always has these.
-        let usual = [("color_primaries", ":pin=bt2020"), ("color_space", ":min=bt2020nc"), ("color_range", ":rin=tv")];
-        usual.iter().filter(|(label, _)| matches!(video[*label].as_str(), None | Some("unknown"))).map(|(_, option)| *option).collect()
+        let usual = [("color_primaries", "color_primaries=bt2020"), ("color_space", "colorspace=bt2020nc"), ("color_range", "range=tv")];
+        let missing = usual.iter().filter(|(label, _)| matches!(video[*label].as_str(), None | Some("unknown"))).map(|(_, option)| *option);
+        let missing: Vec<_> = missing.collect();
+        if missing.is_empty() { String::new() } else { format!("setparams={},", missing.join(":")) }
     });
     Ok(Source { info, video: video["index"].as_u64().unwrap_or(0), audio, rate, hdr })
 }
@@ -126,7 +128,7 @@ fn tone(hdr: Option<&str>) -> Result<String, Failure> {
     if !String::from_utf8_lossy(&filters).contains(" zscale ") {
         return Err("This film is in HDR, and this ffmpeg can't convert it: it was built without zimg.".into());
     }
-    Ok(format!("zscale=t=linear:npl=203{labels},format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,"))
+    Ok(format!("{labels}zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv,"))
 }
 
 /// ffmpeg, stopped when the work ends in any other way than by waiting for it.
