@@ -18,9 +18,19 @@ pub enum Step {
         body: Vec<u8>,
     },
     /// Large, and never changed again. A temporary file goes away afterwards, whether it worked or not.
-    PutFile { key: String, headers: BTreeMap<String, String>, path: PathBuf, size: u64, temporary: bool },
-    Delete { key: String },
-    DeleteAll { prefix: String },
+    PutFile {
+        key: String,
+        headers: BTreeMap<String, String>,
+        path: PathBuf,
+        size: u64,
+        temporary: bool,
+    },
+    Delete {
+        key: String,
+    },
+    DeleteAll {
+        prefix: String,
+    },
 }
 
 impl Step {
@@ -71,7 +81,15 @@ impl Storage {
     }
 
     /// Signature version 4. `now` is in seconds since 1970.
-    pub fn sign(&self, method: &str, key: &str, query: &BTreeMap<String, String>, headers: &BTreeMap<String, String>, body: &[u8], now: u64) -> Request {
+    pub fn sign(
+        &self,
+        method: &str,
+        key: &str,
+        query: &BTreeMap<String, String>,
+        headers: &BTreeMap<String, String>,
+        body: &[u8],
+        now: u64,
+    ) -> Request {
         let (origin, base) = match self.endpoint.split_once("://").and_then(|(scheme, rest)| rest.find('/').map(|i| scheme.len() + 3 + i)) {
             Some(at) => (&self.endpoint[..at], self.endpoint[at..].trim_end_matches('/')),
             None => (&self.endpoint[..], ""),
@@ -142,7 +160,8 @@ pub fn check_answer(status: u16, body: &[u8]) -> Result<()> {
 
 /// The body that ends an upload in parts.
 pub fn complete(tags: &[String]) -> String {
-    let parts: String = tags.iter().enumerate().map(|(i, tag)| format!("<Part><PartNumber>{}</PartNumber><ETag>{tag}</ETag></Part>", i + 1)).collect();
+    let parts: String =
+        tags.iter().enumerate().map(|(i, tag)| format!("<Part><PartNumber>{}</PartNumber><ETag>{tag}</ETag></Part>", i + 1)).collect();
     format!("<CompleteMultipartUpload>{parts}</CompleteMultipartUpload>")
 }
 

@@ -1,6 +1,7 @@
 # Contributing to OpenScreening
 
-You need an Apple silicon Mac, Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+For the app you need an Apple silicon Mac, Xcode, [Rust](https://rustup.rs) and [XcodeGen](https://github.com/yonaskolb/XcodeGen). For
+the engine and the command line, Rust is enough, on any system.
 
 ```bash
 git clone https://github.com/leogaudin/openscreening.git
@@ -10,8 +11,11 @@ make project   # then open App/OpenScreening.xcodeproj
 
 ## A change is done when `make ci` passes
 
-It checks that the player page is up to date, runs the tests and builds the app. Logic belongs in `Sources`, with
-tests; the app in `App` is views and wiring. After a change in `web`, run `make page`.
+It checks that the player page is up to date, runs the tests and builds the app. On Linux, run `make test-engine`. After a
+change in `web`, run `make page`.
+
+Logic belongs in `engine`, with tests, so that every system gets it. `Sources` and `engine/src/screening` only hold what one
+system does its own way. The app in `App` is views and wiring.
 
 Some tests need a server, and are skipped without one. Say so in the pull request if you could not run them:
 

@@ -58,7 +58,9 @@ Settings, from the environment:
   RELAY_SECRET          Your account at the relay, 43 characters. Default: made once and kept
   S3_ENDPOINT  S3_REGION  S3_BUCKET  S3_ACCESS_KEY  S3_SECRET_KEY  PUBLIC_URL
                         Your storage. S3_SESSION_TOKEN only for temporary keys
-  SCREENING_HOME        Where kept films are. Default: ~/.local/share/openscreening";
+  SCREENING_HOME        Where kept films are. Default: ~/.local/share/openscreening
+
+screening --licences shows the licences of the libraries in this program.";
 
 fn main() {
     if let Err(error) = run(env::args().skip(1).collect()) {
@@ -76,6 +78,7 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
     match (first.as_str(), args.len()) {
         ("" | "-h" | "--help" | "help", _) => say(HELP),
         ("-V" | "--version", _) => say(env!("CARGO_PKG_VERSION")),
+        ("--licences", 0) => say(include_str!("../../LICENCES.txt")),
         ("add", 1..) => add(Order::read(args)?),
         ("serve", 0) => serve(),
         ("list", 0) => list(),
@@ -85,7 +88,9 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         ("remove", 1) => remove(&args.next().unwrap()),
         ("account", 0) => account(),
         ("check", 0) => bucket()?.check().and_then(|()| say("Viewers can reach this storage.")),
-        ("add" | "serve" | "list" | "allow" | "offer" | "notes" | "remove" | "account" | "check", _) if !Path::new(&first).is_file() => Err(HELP.into()),
+        ("add" | "serve" | "list" | "allow" | "offer" | "notes" | "remove" | "account" | "check", _) if !Path::new(&first).is_file() => {
+            Err(HELP.into())
+        }
         _ => show(Order::read(std::iter::once(first).chain(args))?),
     }
 }
@@ -166,11 +171,23 @@ impl Order {
         let film = self.film.ok_or(HELP)?;
         let title = self.title.unwrap_or_else(|| film.file_stem().unwrap_or_default().to_string_lossy().into_owned());
         let named = self.access == Some(Access::Open);
-        let wishes = convert::Wishes { title, by: self.by, note: self.note, captions: self.captions, asks_for_notes: self.asks_for_notes, named, ultra: self.ultra };
+        let wishes = convert::Wishes {
+            title,
+            by: self.by,
+            note: self.note,
+            captions: self.captions,
+            asks_for_notes: self.asks_for_notes,
+            named,
+            ultra: self.ultra,
+        };
         let began = Instant::now();
         let ready = convert::prepare(&film, wishes, folder, |share| progress("Converting", share))?;
         let (count, megabytes) = (ready.details.renditions.len(), ready.bytes() as f64 / 1e6);
-        done(&format!("Converted {:.0} s of film in {:.0} s: {count} qualities, {megabytes:.1} MB", ready.details.duration, began.elapsed().as_secs_f64()));
+        done(&format!(
+            "Converted {:.0} s of film in {:.0} s: {count} qualities, {megabytes:.1} MB",
+            ready.details.duration,
+            began.elapsed().as_secs_f64()
+        ));
         Ok(ready)
     }
 

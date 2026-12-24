@@ -195,7 +195,8 @@ impl Prepared {
             return "<title>Private screening</title>\n<meta name=\"robots\" content=\"noindex\">".to_owned();
         }
         let title = escape(&self.details.title);
-        let mut head = format!("<title>{title}</title>\n<meta property=\"og:title\" content=\"{title}\">\n<meta property=\"og:type\" content=\"video.other\">");
+        let mut head =
+            format!("<title>{title}</title>\n<meta property=\"og:title\" content=\"{title}\">\n<meta property=\"og:type\" content=\"video.other\">");
         if !self.details.note.is_empty() {
             head += &format!("\n<meta property=\"og:description\" content=\"{}\">", escape(&self.details.note));
         }
@@ -218,7 +219,11 @@ impl Prepared {
 
     /// What puts a new film into a storage. The page goes last: a link never leads to a film that is still on its way.
     pub fn upload(&self, door: &Door, address: &str) -> Result<Vec<Step>> {
-        let files = self.details.renditions.iter().map(|r| Step::put_file(format!("{}.files/{}", self.slug, r.file), self.folder.join(&r.file), r.bytes(), false));
+        let files = self
+            .details
+            .renditions
+            .iter()
+            .map(|r| Step::put_file(format!("{}.files/{}", self.slug, r.file), self.folder.join(&r.file), r.bytes(), false));
         Ok(files.chain(self.publish(door, address)?).collect())
     }
 }

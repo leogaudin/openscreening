@@ -1,7 +1,14 @@
 # Third-Party Notices
 
-OpenScreening relies on a third-party component that carries its own licence and remains the property of its owners.
+OpenScreening relies on third-party components that carry their own licences and remain the property of their owners.
 
 | Component | Role | Licence | Distribution |
 | --- | --- | --- | --- |
 | [hls.js](https://github.com/video-dev/hls.js) 1.7.5 | Streams the film in the browser | Apache-2.0, see `web/vendor/hls.LICENSE` | Inside every page |
+| [any_ascii](https://github.com/anyascii/anyascii) | Turns titles into addresses | ISC | In the engine |
+| [flate2](https://github.com/rust-lang/flate2-rs) and miniz_oxide, [base64](https://github.com/marshallpierce/rust-base64), [serde](https://serde.rs), [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) | Packing pages, reading and writing data | MIT or Apache-2.0 | In the engine |
+| [AWS-LC](https://github.com/aws/aws-lc) and [aws-lc-rs](https://github.com/aws/aws-lc-rs) | Encryption | ISC, Apache-2.0 and others, see AWS-LC's `LICENSE` | In the command line. The Mac app uses Apple's encryption |
+| [rustls](https://github.com/rustls/rustls), [ureq](https://github.com/algesten/ureq), [tungstenite](https://github.com/snapview/tungstenite-rs), [webpki-roots](https://github.com/rustls/webpki-roots) | Network | MIT or Apache-2.0; webpki-roots CDLA-Permissive-2.0 | In the command line |
+| [FFmpeg](https://ffmpeg.org) with x264 | Converts films | GPL-2.0-or-later (Alpine's build) | In the Docker image, as a program of its own |
+
+`cargo tree --format "{p} {l}"` in `engine` lists every library with its licence. `engine/LICENCES.txt` has their full texts.

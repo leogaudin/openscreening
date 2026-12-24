@@ -123,7 +123,9 @@ impl Library {
     pub fn films(&self) -> Vec<Film> {
         let mut list = self.list.lock().unwrap();
         let changed = fs::metadata(self.folder.join("library.json")).and_then(|about| about.modified()).ok();
-        if changed != list.1 && let Ok(new) = self.read_list() {
+        if changed != list.1
+            && let Ok(new) = self.read_list()
+        {
             *list = new;
         }
         let mut films = list.0.clone();
@@ -193,7 +195,8 @@ impl Library {
         let added = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0., |t| t.as_secs_f64()) - 978_307_200.;
         let Details { title, duration, .. } = &ready.details;
         let (id, slug, bytes) = (uuid(), ready.slug.clone(), ready.bytes());
-        let mut film = Film { id, slug, title: title.clone(), kind: Kind::Link, duration: *duration, bytes, page: page.into(), added, place, lock: None };
+        let mut film =
+            Film { id, slug, title: title.clone(), kind: Kind::Link, duration: *duration, bytes, page: page.into(), added, place, lock: None };
         film.set(door);
         self.secrets.save(&film.id, &ready.vault.master)?;
         write(&self.details_file(&film), &serde_json::to_vec(&ready.details)?)?;

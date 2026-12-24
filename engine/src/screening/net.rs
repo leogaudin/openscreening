@@ -83,7 +83,9 @@ impl Relay {
         }
         let answer = self.agent.run(self.request("GET", "v1/account").body(())?).map_err(|e| format!("The relay can't be reached: {e}"))?;
         let (status, text) = (answer.status().as_u16(), text(answer));
-        if status == 200 && let Ok(account) = serde_json::from_str(&text) {
+        if status == 200
+            && let Ok(account) = serde_json::from_str(&text)
+        {
             return Ok(account);
         }
         Err(relay::trouble(status, &serde_json::from_str::<No>(&text).map(|no| no.error).unwrap_or_default()).into())
@@ -192,7 +194,12 @@ fn listen(mut line: Line, ask: &mpsc::SyncSender<Question>) -> Result<(), Failur
 // ---- Storage
 
 /// Keeps a plan's promise: first the steps in the storage, then the change in the library.
-pub fn carry_out(plan: Plan, library: &Library, storage: impl FnOnce() -> Result<Bucket, Failure>, progress: impl Fn(f64) + Sync) -> Result<(), Failure> {
+pub fn carry_out(
+    plan: Plan,
+    library: &Library,
+    storage: impl FnOnce() -> Result<Bucket, Failure>,
+    progress: impl Fn(f64) + Sync,
+) -> Result<(), Failure> {
     if !plan.steps.is_empty() {
         let done = storage().and_then(|bucket| bucket.run(&plan.steps, progress));
         clear(&plan.steps);
@@ -307,7 +314,10 @@ impl Bucket {
         loop {
             let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
             let signed = self.storage.sign(method, key, &query, headers, body, now);
-            let request = signed.headers.iter().fold(Request::builder().method(method).uri(&signed.url), |request, (name, value)| request.header(name, value));
+            let request = signed
+                .headers
+                .iter()
+                .fold(Request::builder().method(method).uri(&signed.url), |request, (name, value)| request.header(name, value));
             let answer = match method {
                 "GET" | "DELETE" => self.agent.run(request.body(())?),
                 _ => self.agent.run(request.body(body)?),

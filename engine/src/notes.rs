@@ -34,12 +34,15 @@ pub fn parse(message: &str) -> Vec<Note> {
     for line in message.lines() {
         // Mail programs put quote marks in front, people put bullets.
         let mut line = line.trim();
-        while let Some(rest) = line.strip_prefix(['>', '*', '•']).or_else(|| line.strip_prefix('-').filter(|rest| rest.starts_with(char::is_whitespace))) {
+        while let Some(rest) =
+            line.strip_prefix(['>', '*', '•']).or_else(|| line.strip_prefix('-').filter(|rest| rest.starts_with(char::is_whitespace)))
+        {
             line = rest.trim_start();
         }
         if let Some((time, text)) = timed(line) {
             notes.push(Note::new(time, text, ""));
-        } else if let Some(name) = ["—", "–", "--"].iter().find_map(|dash| line.strip_prefix(dash)).map(str::trim).filter(|name| !name.is_empty()) {
+        } else if let Some(name) = ["—", "–", "--"].iter().find_map(|dash| line.strip_prefix(dash)).map(str::trim).filter(|name| !name.is_empty())
+        {
             notes[unsigned..].iter_mut().for_each(|note| note.author = name.to_owned());
             unsigned = notes.len();
         } else if !line.is_empty() && notes.len() > unsigned {
@@ -92,7 +95,13 @@ pub fn resolve(notes: &[Note], title: &str, rate: f64, start: u64) -> String {
     let mut out = format!("TITLE: {}\nFCM: NON-DROP FRAME\n", title.lines().collect::<Vec<_>>().join(" "));
     for (i, note) in in_order(notes).into_iter().enumerate() {
         let (from, to) = (timecode(note.time, rate, start), timecode(note.time + 1. / rate, rate, start));
-        let text = [&note.author, &note.text].into_iter().filter(|t| !t.is_empty()).map(String::as_str).collect::<Vec<_>>().join(": ").replace('|', "/");
+        let text = [&note.author, &note.text]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(": ")
+            .replace('|', "/");
         out += &format!("\n{:03}  001      V     C        {from} {to} {from} {to}  \n |C:ResolveColorYellow |M:{text} |D:1\n", i + 1);
     }
     out.replace('\n', "\r\n") // As Resolve writes them.
@@ -105,6 +114,8 @@ pub fn csv(notes: &[Note], rate: f64, start: u64) -> String {
         let quote = if s.starts_with(['=', '+', '-', '@', '\t']) { "'" } else { "" };
         format!("\"{quote}{}\"", s.replace('"', "\"\""))
     };
-    let rows = in_order(notes).into_iter().map(|n| format!("{},{:.2},{},{}\n", timecode(n.time, rate, start), n.time, cell(&n.text), cell(&n.author)));
+    let rows = in_order(notes)
+        .into_iter()
+        .map(|n| format!("{},{:.2},{},{}\n", timecode(n.time, rate, start), n.time, cell(&n.text), cell(&n.author)));
     format!("Timecode,Seconds,Note,From\n{}", rows.collect::<String>())
 }

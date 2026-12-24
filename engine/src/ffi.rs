@@ -30,50 +30,172 @@ enum Call {
     },
     /// A film's key, new and random.
     NewMaster,
-    FrameSize { width: u32, height: u32 },
-    Outputs { film: FilmInfo, ultra: bool },
-    Bytes { film: FilmInfo, ultra: bool },
-    Rendition { file: String, width: u32, height: u32, audio: bool, pieces: Vec<Piece> },
-    CoverTimes { duration: f64 },
+    FrameSize {
+        width: u32,
+        height: u32,
+    },
+    Outputs {
+        film: FilmInfo,
+        ultra: bool,
+    },
+    Bytes {
+        film: FilmInfo,
+        ultra: bool,
+    },
+    Rendition {
+        file: String,
+        width: u32,
+        height: u32,
+        audio: bool,
+        pieces: Vec<Piece>,
+    },
+    CoverTimes {
+        duration: f64,
+    },
     Appeal,
-    Slug { title: String },
-    Captions { name: String, text: String },
-    Upload { film: Parts, access: Access, address: String },
+    Slug {
+        title: String,
+    },
+    Captions {
+        name: String,
+        text: String,
+    },
+    Upload {
+        film: Parts,
+        access: Access,
+        address: String,
+    },
 
-    Films { library: u32 },
-    Add { library: u32, film: Parts, access: Access, page: String },
-    Host { library: u32, film: Parts, access: Access, page: String },
-    MoveTo { library: u32, base: String },
-    Link { library: u32, film: Film },
-    Details { library: u32, film: Film },
-    Find { library: u32, slug: String, file: String },
-    Read { library: u32, slug: String, file: String, start: u64, end: u64 },
-    OpenFor { library: u32, id: String, access: Access },
-    Offer { library: u32, id: String, file: PathBuf },
-    Withdraw { library: u32, id: String, download: String },
-    Remove { library: u32, id: String },
-    Finish { library: u32, change: String },
-    Notes { library: u32, film: Film },
-    SaveNotes { library: u32, film: Film, notes: Vec<Note> },
+    Films {
+        library: u32,
+    },
+    Add {
+        library: u32,
+        film: Parts,
+        access: Access,
+        page: String,
+    },
+    Host {
+        library: u32,
+        film: Parts,
+        access: Access,
+        page: String,
+    },
+    MoveTo {
+        library: u32,
+        base: String,
+    },
+    Link {
+        library: u32,
+        film: Film,
+    },
+    Details {
+        library: u32,
+        film: Film,
+    },
+    Find {
+        library: u32,
+        slug: String,
+        file: String,
+    },
+    Read {
+        library: u32,
+        slug: String,
+        file: String,
+        start: u64,
+        end: u64,
+    },
+    OpenFor {
+        library: u32,
+        id: String,
+        access: Access,
+    },
+    Offer {
+        library: u32,
+        id: String,
+        file: PathBuf,
+    },
+    Withdraw {
+        library: u32,
+        id: String,
+        download: String,
+    },
+    Remove {
+        library: u32,
+        id: String,
+    },
+    Finish {
+        library: u32,
+        change: String,
+    },
+    Notes {
+        library: u32,
+        film: Film,
+    },
+    SaveNotes {
+        library: u32,
+        film: Film,
+        notes: Vec<Note>,
+    },
 
-    ParseNotes { message: String },
-    Resolve { notes: Vec<Note>, title: String, rate: f64 },
-    Csv { notes: Vec<Note>, rate: f64 },
+    ParseNotes {
+        message: String,
+    },
+    Resolve {
+        notes: Vec<Note>,
+        title: String,
+        rate: f64,
+    },
+    Csv {
+        notes: Vec<Note>,
+        rate: f64,
+    },
 
-    Sign { storage: Storage, method: String, key: String, query: BTreeMap<String, String>, headers: BTreeMap<String, String>, now: u64 },
-    StorageLink { storage: Storage, key: String },
-    Check { storage: Storage },
-    CheckAnswer { status: u16 },
+    Sign {
+        storage: Storage,
+        method: String,
+        key: String,
+        query: BTreeMap<String, String>,
+        headers: BTreeMap<String, String>,
+        now: u64,
+    },
+    StorageLink {
+        storage: Storage,
+        key: String,
+    },
+    Check {
+        storage: Storage,
+    },
+    CheckAnswer {
+        status: u16,
+    },
     Listing,
-    Complete { tags: Vec<String> },
-    Tag { name: String },
-    StorageTrouble { status: u16 },
+    Complete {
+        tags: Vec<String>,
+    },
+    Tag {
+        name: String,
+    },
+    StorageTrouble {
+        status: u16,
+    },
 
     NewSecret,
-    IsSecret { text: String },
-    Answer { question: Question, size: u64 },
-    RelayTrouble { status: u16, code: String },
-    IsNewer { version: String, current: String },
+    IsSecret {
+        text: String,
+    },
+    Answer {
+        question: Question,
+        size: u64,
+    },
+    RelayTrouble {
+        status: u16,
+        code: String,
+    },
+    IsNewer {
+        version: String,
+        current: String,
+    },
 }
 
 /// A film that has been converted.
@@ -165,7 +287,6 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         Call::IsNewer { version, current } => json(version::is_newer(&version, &current)),
     }
 }
-
 
 // ---- C
 
@@ -275,7 +396,8 @@ pub struct AppSystem {
     /// `out` has room for one block of 16 bytes more than the data. Gives the length, 0 when it failed.
     cbc_seal: extern "C" fn(key: *const u8, iv: *const u8, data: *const u8, count: usize, out: *mut u8) -> usize,
     /// `out` has room for the data and a tag of 16 bytes.
-    gcm_seal: extern "C" fn(key: *const u8, nonce: *const u8, data: *const u8, count: usize, about: *const u8, about_count: usize, out: *mut u8) -> bool,
+    gcm_seal:
+        extern "C" fn(key: *const u8, nonce: *const u8, data: *const u8, count: usize, about: *const u8, about_count: usize, out: *mut u8) -> bool,
 }
 
 impl system::System for AppSystem {
@@ -294,7 +416,10 @@ impl system::System for AppSystem {
     }
     fn stretch(&self, password: &[u8], salt: &[u8], rounds: u32) -> [u8; 32] {
         let mut out = [0; 32];
-        assert!((self.stretch)(password.as_ptr(), password.len(), salt.as_ptr(), salt.len(), rounds, out.as_mut_ptr()), "no key from this password");
+        assert!(
+            (self.stretch)(password.as_ptr(), password.len(), salt.as_ptr(), salt.len(), rounds, out.as_mut_ptr()),
+            "no key from this password"
+        );
         out
     }
     fn cbc_seal(&self, key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Option<Vec<u8>> {

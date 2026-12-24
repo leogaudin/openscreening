@@ -105,7 +105,8 @@ fn inspect(film: &Path) -> Result<Source, Failure> {
     if audio.is_empty() {
         audio = sounds.first().and_then(|s| s["index"].as_u64()).into_iter().collect();
     }
-    let info = FilmInfo { duration, width: width.round() as u32, height: height.round() as u32, frame_rate: per_second(rate), has_audio: !audio.is_empty() };
+    let info =
+        FilmInfo { duration, width: width.round() as u32, height: height.round() as u32, frame_rate: per_second(rate), has_audio: !audio.is_empty() };
     if info.width < 2 || info.height < 2 {
         return Err("This file has no video.".into());
     }
@@ -134,7 +135,15 @@ impl Drop for Running {
     }
 }
 
-fn convert(film: &Path, source: &Source, tone: &str, ultra: bool, vault: &Vault, folder: &Path, progress: impl Fn(f64) + Sync) -> Result<Vec<Rendition>, Failure> {
+fn convert(
+    film: &Path,
+    source: &Source,
+    tone: &str,
+    ultra: bool,
+    vault: &Vault,
+    folder: &Path,
+    progress: impl Fn(f64) + Sync,
+) -> Result<Vec<Rendition>, Failure> {
     let outputs = ladder::outputs(&source.info, ultra);
     let (duration, count, (rate, base)) = (source.info.duration, outputs.len(), source.rate);
     let names = |kind: &str| (0..count).map(|i| format!("[{kind}{i}]")).collect::<String>();
@@ -174,7 +183,13 @@ fn convert(film: &Path, source: &Source, tone: &str, ultra: bool, vault: &Vault,
             command.args([name, &value.to_string()]);
         }
         command.args(["-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-t", &duration.to_string()]);
-        command.args(["-movflags", "+frag_keyframe+delay_moov+default_base_moof+negative_cts_offsets", "-f", "mp4", &format!("pipe:{}", writer.as_raw_fd())]);
+        command.args([
+            "-movflags",
+            "+frag_keyframe+delay_moov+default_base_moof+negative_cts_offsets",
+            "-f",
+            "mp4",
+            &format!("pipe:{}", writer.as_raw_fd()),
+        ]);
         readers.push(reader);
         writers.push(writer);
     }
@@ -202,7 +217,11 @@ fn convert(film: &Path, source: &Source, tone: &str, ultra: bool, vault: &Vault,
     });
     let ended = child.0.wait()?;
     if !ended.success() {
-        let why = if complaints.contains("Unknown encoder") { "This ffmpeg has no H.264 encoder (libx264)." } else { complaints.lines().last().unwrap_or("") };
+        let why = if complaints.contains("Unknown encoder") {
+            "This ffmpeg has no H.264 encoder (libx264)."
+        } else {
+            complaints.lines().last().unwrap_or("")
+        };
         return Err(format!("The film could not be converted. {why}").into());
     }
     made.into_iter().collect()

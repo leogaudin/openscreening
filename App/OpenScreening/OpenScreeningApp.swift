@@ -54,7 +54,12 @@ struct OpenScreeningApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1120, height: 740)
-        .commands { CommandGroup(replacing: .newItem) {} }
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .help) {
+                Button("Licences") { Bundle.main.url(forResource: "LICENCES", withExtension: "txt").map { _ = NSWorkspace.shared.open($0) } }
+            }
+        }
 
         MenuBarExtra(isInserted: .constant(!shown.isEmpty)) {
             if case .success(let cinema) = opened { ShowingMenu(cinema: cinema) }

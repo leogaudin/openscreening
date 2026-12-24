@@ -167,7 +167,12 @@ fn a_smaller_picture_gets_fewer_bits() {
 #[test]
 fn a_picture_makes_a_better_cover_than_a_title_card() {
     let picture = |draw: fn(usize, usize) -> [u8; 3]| -> Vec<u8> {
-        (0..54 * 96).flat_map(|i| { let [r, g, b] = draw(i % 96, i / 96); [r, g, b, 0] }).collect()
+        (0..54 * 96)
+            .flat_map(|i| {
+                let [r, g, b] = draw(i % 96, i / 96);
+                [r, g, b, 0]
+            })
+            .collect()
     };
     let black = picture(|_, _| [0, 0, 0]);
     let titles = picture(|x, y| if (30..66).contains(&x) && (25..30).contains(&y) { [255; 3] } else { [0; 3] });
@@ -418,7 +423,15 @@ fn reads_the_list_of_the_first_version_and_refuses_a_damaged_one() {
 
 fn storage(endpoint: &str) -> Storage {
     let text = |s: &str| s.to_owned();
-    Storage { endpoint: text(endpoint), region: text("garage"), bucket: text("films"), access_key: text("a"), secret_key: text("b"), session_token: None, public_base: text("https://films.test/") }
+    Storage {
+        endpoint: text(endpoint),
+        region: text("garage"),
+        bucket: text("films"),
+        access_key: text("a"),
+        secret_key: text("b"),
+        session_token: None,
+        public_base: text("https://films.test/"),
+    }
 }
 
 #[test]
@@ -439,7 +452,14 @@ fn signs_like_the_first_version() {
     let mut s = storage("https://s3.example.com/base");
     (s.region, s.access_key, s.secret_key, s.session_token) = ("eu-west-1".into(), "AK".into(), "s/e+c".into(), Some("tok".into()));
     let query = BTreeMap::from([("uploads".into(), "".into()), ("a".into(), "b/c".into())]);
-    let r = s.sign("POST", "été.files/a b.bin", &query, &BTreeMap::from([("cache-control".into(), "no-cache".into())]), b"Zanzibar 1964, the long way home", 1_798_099_200);
+    let r = s.sign(
+        "POST",
+        "été.files/a b.bin",
+        &query,
+        &BTreeMap::from([("cache-control".into(), "no-cache".into())]),
+        b"Zanzibar 1964, the long way home",
+        1_798_099_200,
+    );
     assert_eq!((r.url.as_str(), r.headers["authorization"].as_str()), (made["url"].as_str().unwrap(), made["signed"].as_str().unwrap()));
 }
 
@@ -451,14 +471,21 @@ fn a_body_always_has_a_signed_type_and_a_right_date() {
     // Without a content type the system adds its own, and Amazon answers SignatureDoesNotMatch.
     assert_eq!(r.headers["content-type"], "application/octet-stream");
     assert!(r.headers["authorization"].contains("SignedHeaders=content-type;host;"));
-    for (now, text) in [(951_782_399, "20000228T235959Z"), (951_868_799, "20000229T235959Z"), (1_798_099_200, "20261224T080000Z"), (4_107_542_400, "21000301T000000Z")] {
+    for (now, text) in [
+        (951_782_399, "20000228T235959Z"),
+        (951_868_799, "20000229T235959Z"),
+        (1_798_099_200, "20261224T080000Z"),
+        (4_107_542_400, "21000301T000000Z"),
+    ] {
         assert_eq!(s.sign("GET", "", &BTreeMap::new(), &BTreeMap::new(), b"", now).headers["x-amz-date"], text);
     }
 }
 
 #[test]
 fn answers_of_a_storage_are_readable() {
-    let list = listing("<R><Contents><Key>a&amp;b</Key><Size>5</Size></Contents><Contents><Key>c</Key><Size>7</Size></Contents><NextContinuationToken>n=</NextContinuationToken></R>");
+    let list = listing(
+        "<R><Contents><Key>a&amp;b</Key><Size>5</Size></Contents><Contents><Key>c</Key><Size>7</Size></Contents><NextContinuationToken>n=</NextContinuationToken></R>",
+    );
     assert_eq!((list.files, list.next), (BTreeMap::from([("a&b".into(), 5), ("c".into(), 7)]), Some("n=".into())));
     assert_eq!(tag("Code", "<Error><Code>NoSuchBucket</Code></Error>").unwrap(), "NoSuchBucket");
     assert_eq!(trouble(404, "<Error><Code>NoSuchBucket</Code></Error>").to_string(), "The bucket does not exist.");
@@ -490,9 +517,13 @@ fn srt_becomes_web_vtt() {
     let vtt = web_vtt("\u{FEFF}1\r\n00:00:01,500 --> 00:00:02,000\r\nHello, you\r\n").unwrap();
     assert_eq!(vtt, "WEBVTT\n\n1\n00:00:01.500 --> 00:00:02.000\nHello, you\n");
     assert_eq!(web_vtt("just text"), Err(Error::NotCaptions));
-    for (name, language, label) in
-        [("film.fr.srt", "fr", "French"), ("film.srt", "en", "English"), ("a.final.vtt", "en", "English"), ("a.pt-BR.vtt", "pt-BR", "Portuguese (BR)"), ("de.srt", "en", "English")]
-    {
+    for (name, language, label) in [
+        ("film.fr.srt", "fr", "French"),
+        ("film.srt", "en", "English"),
+        ("a.final.vtt", "en", "English"),
+        ("a.pt-BR.vtt", "pt-BR", "Portuguese (BR)"),
+        ("de.srt", "en", "English"),
+    ] {
         let captions = Captions::new(name, "WEBVTT").unwrap();
         assert_eq!((captions.language.as_str(), captions.label.as_str()), (language, label), "{name}");
     }
@@ -507,7 +538,8 @@ fn reads_notes_as_the_player_and_people_write_them() {
     let player = "Notes on “The Long Way Home”\n\n0:14.28  The title is too small\n1:02:03.50  Love this cut\n— Anna\n";
     assert_eq!(plain(&notes::parse(player)), ["14.28|The title is too small|Anna", "3723.5|Love this cut|Anna"]);
     let people = "Hi! Some thoughts:\n\n> 0:05 - music too loud\n> and it starts too early\n* 1:30: can we lose this shot?\n- 12:01,5 typo in \"Barcelone\"\n\nThe meeting is at 15:30 tomorrow.\n";
-    let read = ["5|music too loud and it starts too early|", "90|can we lose this shot?|", "721.5|typo in \"Barcelone\" The meeting is at 15:30 tomorrow.|"];
+    let read =
+        ["5|music too loud and it starts too early|", "90|can we lose this shot?|", "721.5|typo in \"Barcelone\" The meeting is at 15:30 tomorrow.|"];
     assert_eq!(plain(&notes::parse(people)), read);
     assert_eq!(plain(&notes::parse("0:01 a\n— Anna\n\nNotes on “x”\n0:02 b\n— Bo\n0:03 -5 dB")), ["1|a|Anna", "2|b|Bo", "3|-5 dB|"]);
     for nothing in ["Looks great, ship it!", "0:75 not a time", "0:5 short", "10 things", "", "0:05", "1:2:3:04 x", "— Anna"] {
@@ -532,7 +564,9 @@ fn knows_newer_versions() {
     for (new, current) in [("0.2", "0.1.0"), ("0.10", "0.9"), ("1.0.1", "1.0")] {
         assert!(version::is_newer(new, current), "{new} {current}");
     }
-    for (new, current) in [("1.0", "1.0.0"), ("0.9", "0.10"), ("", "0.1"), ("2", "1.0"), ("9.9; rm", "1.0"), ("1.0-beta", "0.9"), ("1.", "0.9"), ("+1.0", "0.9")] {
+    for (new, current) in
+        [("1.0", "1.0.0"), ("0.9", "0.10"), ("", "0.1"), ("2", "1.0"), ("9.9; rm", "1.0"), ("1.0-beta", "0.9"), ("1.", "0.9"), ("+1.0", "0.9")]
+    {
         assert!(!version::is_newer(new, current), "{new} {current}");
     }
 }

@@ -1,4 +1,4 @@
-# The tests and a build of the app, on macOS: the same as `make ci`.
+# The same as `make ci`, and the image for servers.
 name: CI
 
 on:
@@ -25,6 +25,23 @@ jobs:
         with: { node-version: 24 }
       - name: Test
         run: make test-relay
+  engine:
+    name: Engine on ${{ matrix.on }}
+    strategy:
+      matrix: { on: [ubuntu-latest, ubuntu-24.04-arm] }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: make test-engine
+      - name: Build the image
+        run: docker build -t screening engine
+      - name: Convert a film with it
+        run: |
+          docker run --rm --entrypoint sh screening -c '
+            ffmpeg -v error -f lavfi -i testsrc2=d=5:s=1280x720 -f lavfi -i sine=d=3 -pix_fmt yuv420p /tmp/film.mp4 &&
+            screening /tmp/film.mp4 --out /tmp/out && ls -l /tmp/out/*'
   mac:
     name: Test and build
     runs-on: xcode-27

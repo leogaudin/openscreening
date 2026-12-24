@@ -10,8 +10,7 @@ pub struct Step {
     pub bitrate: u32,
 }
 
-const STANDARD: [Step; 3] =
-    [Step { size: 360, bitrate: 800_000 }, Step { size: 720, bitrate: 3_500_000 }, Step { size: 1080, bitrate: 7_500_000 }];
+const STANDARD: [Step; 3] = [Step { size: 360, bitrate: 800_000 }, Step { size: 720, bitrate: 3_500_000 }, Step { size: 1080, bitrate: 7_500_000 }];
 const ULTRA: Step = Step { size: 2160, bitrate: 22_000_000 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

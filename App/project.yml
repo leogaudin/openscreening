@@ -25,7 +25,9 @@ targets:
   OpenScreening:
     type: application
     platform: macOS
-    sources: [OpenScreening]
+    sources:
+      - OpenScreening
+      - { path: ../engine/LICENCES.txt, buildPhase: resources }
     dependencies:
       - package: ScreeningKit
         product: ScreeningKit

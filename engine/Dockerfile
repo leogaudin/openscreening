@@ -3,7 +3,7 @@
 FROM rust:1.99-alpine AS build
 RUN apk add --no-cache musl-dev gcc make
 WORKDIR /engine
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock LICENCES.txt ./
 COPY src src
 RUN cargo build --release --locked && mv target/release/screening / && rm -r target
 

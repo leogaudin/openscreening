@@ -25,12 +25,13 @@ plays it in any current browser.
 - **Notes from viewers.** Send a cut and ask for notes. Viewers write about any moment and send you the text; paste it in
   the app to get markers for DaVinci Resolve or a spreadsheet.
 - **Anywhere.** Works as a page, or embedded in your own site.
+- **On a server too.** The [command line](docs/command-line.md) runs on Linux and shows your films all day.
 
 <img src="docs/page.jpg" alt="A film's page" width="820">
 
 ## What you need
 
-- An Apple silicon Mac with macOS 15 or later.
+- An Apple silicon Mac with macOS 15 or later, or any computer with Linux for the [command line](docs/command-line.md).
 - One way to reach your viewers:
   - **From your Mac**, through a [relay](relay/README.md): a small server that passes the locked film on and keeps nothing.
     You can run your own for free.
@@ -41,22 +42,22 @@ A minute of 1080p film takes about 90 MB, all qualities included.
 
 ## Build it
 
-You need Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+For the Mac app you need Xcode, [Rust](https://rustup.rs) and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 make project   # then open App/OpenScreening.xcodeproj
-make test
 ```
 
-There is also a command-line tool:
+For the command line you need Rust: `make cli`. `make` alone shows the other commands.
 
-```sh
-swift build -c release --product screening
-.build/release/screening film.mov --title "The Long Way Home" --password "four short words"
-```
-
-`ScreeningKit`, in `Sources`, is the logic. `App` is the Mac app. `web` is the page that viewers see. `relay` is the
-server between a Mac and its viewers. `site` is the website.
+| Folder | What it is |
+|---|---|
+| `engine` | What every system shares, in Rust: locking, pages, the library, storage. The command line is in `engine/src/screening` |
+| `Sources` | The Mac around it: Apple's video converter, encryption, keychain and network |
+| `App` | The Mac app |
+| `web` | The page that viewers see |
+| `relay` | The server between you and your viewers |
+| `site` | The website |
 
 ## How private is it?
 
