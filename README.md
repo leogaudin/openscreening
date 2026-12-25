@@ -42,6 +42,9 @@ plays it in any current browser.
   - **From your own storage**: Cloudflare R2, Amazon S3, Backblaze B2, or anything else that speaks the S3 protocol, such
     as Garage on your own server. [How to set one up](docs/storage.md).
 
+The app opens MP4, MOV, MKV and WebM. Some sound in MKV files stays out because macOS can't read it: DTS, Dolby TrueHD,
+Vorbis and PCM. AV1 films need an M3 or newer. The command line has no such limits, because it uses ffmpeg.
+
 A minute of 1080p film takes about 90 MB, all qualities included.
 
 ## Build it

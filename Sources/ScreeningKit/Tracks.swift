@@ -18,7 +18,7 @@ extension Encoder {
         var start: Double, end: Double, text: String
     }
 
-    public static func sounds(of film: URL) async throws -> [Mix] { try await sounds(in: AVURLAsset(url: film)) }
+    static func sounds(of film: URL) async throws -> [Mix] { try await sounds(in: AVURLAsset(url: film)) }
 
     static func sounds(in asset: AVAsset) async throws -> [Mix] {
         var tracks: [Track] = []
@@ -37,7 +37,7 @@ extension Encoder {
     }
 
     /// The captions inside a film. Those that are pictures, as on discs, stay out.
-    public static func captions(of film: URL) async -> [Captions] {
+    static func captions(of film: URL) async -> [Captions] {
         struct Found: Encodable { var track: Track, cues: [Cue] }
         let asset = AVURLAsset(url: film)
         func marked(_ mark: AVMediaCharacteristic) async -> [CMPersistentTrackID] { (try? await asset.loadTracks(withMediaCharacteristic: mark).map(\.trackID)) ?? [] }

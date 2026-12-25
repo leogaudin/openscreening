@@ -170,3 +170,30 @@ struct Choice<Value: Hashable>: View {
 extension Int {
     var fileSize: String { formatted(.byteCount(style: .file)) }
 }
+
+/// Puts its views next to each other, and goes on in a new row when one is full.
+struct Flow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let places = places(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: places.map(\.maxX).max() ?? 0, height: places.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, place) in zip(subviews, places(subviews, width: bounds.width)) {
+            view.place(at: CGPoint(x: bounds.minX + place.minX, y: bounds.minY + place.minY), proposal: ProposedViewSize(place.size))
+        }
+    }
+
+    private func places(_ views: Subviews, width: CGFloat) -> [CGRect] {
+        var (x, y, row) = (CGFloat.zero, CGFloat.zero, CGFloat.zero)
+        return views.map { view in
+            var size = view.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width { (x, y, row) = (0, y + row + spacing, 0) }
+            defer { (x, row) = (x + size.width + spacing, max(row, size.height)) }
+            return CGRect(origin: CGPoint(x: x, y: y), size: size)
+        }
+    }
+}

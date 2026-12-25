@@ -99,7 +99,9 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         let source = try await clip(seconds: 13)
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
-        let ready = try await Studio().prepare(source, title: "My secret title", captions: [Captions(label: "English", language: "en", vtt: "WEBVTT\n\nsecret words")], into: folder)
+        var original = try await Original(source)
+        original.captions = [Captions(label: "English", language: "en", vtt: "WEBVTT\n\nsecret words")]
+        let ready = try await Studio().prepare(original, title: "My secret title", into: folder)
 
         let r = try #require(ready.details.renditions.first)
         #expect(ready.details.renditions.count == 1 && r.width == 640 && r.height == 360)
@@ -126,7 +128,7 @@ private func note(at second: Int) throws -> CMSampleBuffer {
     @Test(arguments: [(13, 0..<11), (9, 0..<7), (5, 0..<8), (9, 3..<9), (8, 0..<8), (8, 0..<4), (4, 0..<8)]) func everyPieceHasPictureAndSound(seconds: Int, tones: Range<Int>) async throws {
         let source = try await clip(seconds: Double(seconds), tones: tones), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
-        let ready = try await Studio().prepare(source, title: "Odd sound", into: folder), r = ready.details.renditions[0]
+        let ready = try await Studio().prepare(Original(source), title: "Odd sound", into: folder), r = ready.details.renditions[0]
         let stored = try Data(contentsOf: folder.appending(path: r.file))
         var film = r.header
         let opener = Opener(master: ready.master)
@@ -159,7 +161,7 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         try film.writeHeader(to: source, fileType: .mov, options: .addMovieHeaderToDestination)
 
         // Every sound has a file of its own, as long as the film, and the video has none.
-        let ready = try await Studio().prepare(source, title: "Two languages", into: folder), opener = Opener(master: ready.master)
+        let ready = try await Studio().prepare(Original(source), title: "Two languages", into: folder), opener = Opener(master: ready.master)
         #expect(ready.details.renditions.allSatisfy { !$0.codecs.contains("mp4a") } && ready.details.sounds.map(\.language) == ["fr", "und"])
         for (n, sound) in ready.details.sounds.enumerated() {
             let r = sound.rendition, stored = try Data(contentsOf: folder.appending(path: r.file)), back = folder.appending(path: "back-\(n).mp4")
@@ -175,19 +177,33 @@ private func note(at second: Int) throws -> CMSampleBuffer {
 
     /// tracks.mp4 has two languages, captions in both and two chapters, as ffmpeg writes them.
     @Test func captionsAndChaptersComeAlong() async throws {
-        let film = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "tracks.mp4")
-        #expect(try await Encoder.sounds(of: film).map(\.label) == ["French", "English"])
-        let captions = await Encoder.captions(of: film)
-        #expect(captions.map(\.label) == ["French", "English"] && captions.map(\.language) == ["fr", "en"])
-        #expect(captions.first?.vtt == "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nBonjour &amp; voilà\n\n00:00:05.000 --> 00:00:06.500\nSur deux\nlignes\n")
-        #expect(await Encoder.chapters(of: film) == [Chapter(time: 0, title: "The beginning"), Chapter(time: 4, title: "The end")])
+        let film = try await Original(URL(filePath: #filePath).deletingLastPathComponent().appending(path: "tracks.mp4"))
+        #expect(film.sounds.map(\.label) == ["French", "English"])
+        #expect(film.captions.map(\.label) == ["French", "English"] && film.captions.map(\.language) == ["fr", "en"])
+        #expect(film.captions.first?.vtt == "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nBonjour &amp; voilà\n\n00:00:05.000 --> 00:00:06.500\nSur deux\nlignes\n")
+        #expect(film.chapters == [Chapter(time: 0, title: "The beginning"), Chapter(time: 4, title: "The end")])
+    }
+
+    /// tracks.mkv has the same in it, and Apple's frameworks can't open it themselves.
+    @Test func anMKVOpensToo() async throws {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "tracks.mkv"), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await #expect(throws: EncodeError.notAFilm) { try await Encoder.inspect(file) }
+        let film = try await Original(file)
+        #expect(film.sounds.map(\.label) == ["French", "English"] && film.captions.map(\.label) == ["French", "English (forced)"])
+        #expect(film.chapters.map(\.title) == ["The beginning", "The end"] && film.missing.isEmpty)
+        let ready = try await Studio().prepare(film, title: "From an MKV", into: folder)
+        #expect(ready.details.sounds.count == 2 && abs(ready.details.duration - 8) < 0.1)
+        #expect(ready.details.renditions.allSatisfy { abs($0.pieces.reduce(0) { $0 + $1.duration } - 8) < 0.1 })
+        film.close()
+        #expect(!FileManager.default.fileExists(atPath: film.film.path) && FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test func aSilentFilmWorks() async throws {
         let source = try await clip(seconds: 3, sound: false)
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
-        let ready = try await Studio().prepare(source, title: "Silent", named: true, into: folder)
+        let ready = try await Studio().prepare(Original(source), title: "Silent", named: true, into: folder)
         #expect(ready.slug.hasPrefix("silent-"))
         #expect(ready.details.renditions[0].codecs.contains("mp4a") == false)
     }

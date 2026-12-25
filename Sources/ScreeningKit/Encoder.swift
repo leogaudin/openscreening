@@ -17,12 +17,14 @@ public enum Ladder: Sendable {
 public enum EncodeError: LocalizedError, Equatable {
     case notAFilm
     case noVideo
+    case unknown(String)
     case failed(String)
 
     public var errorDescription: String? {
         switch self {
         case .notAFilm: "This file could not be opened as a film."
         case .noVideo: "This file has no video."
+        case .unknown(let kind): "This Mac can't read this kind of picture (\(kind))."
         case .failed(let why): "The film could not be converted. \(why)"
         }
     }
@@ -53,7 +55,8 @@ public struct Encoder: Sendable {
         let asset = AVURLAsset(url: url)
         guard let tracks = try? await asset.loadTracks(withMediaType: .video) else { throw EncodeError.notAFilm }
         guard let track = tracks.first else { throw EncodeError.noVideo }
-        let (size, turn, rate) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+        let (size, turn, rate, canRead, formats) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate, .isDecodable, .formatDescriptions)
+        guard canRead else { throw EncodeError.unknown(formats.first?.mediaSubType == .init(rawValue: kCMVideoCodecType_AV1) ? "AV1" : formats.first.map { "\($0.mediaSubType)" } ?? "") }
         let shown = CGRect(origin: .zero, size: size).applying(turn)
         return FilmInfo(
             duration: try await asset.load(.duration).seconds,
@@ -136,8 +139,9 @@ private final class Source: @unchecked Sendable {
 
     init(reader: AVAssetReader, length: CMTime, frame: CMTime) { (self.reader, self.length, self.frame) = (reader, length, frame) }
 
+    /// `at` hears about 500 steps at most, and not every frame.
     func pump(_ kind: Kind, from: AVAssetReaderOutput, to outputs: [Output], at: @escaping (Double) -> Void) async throws {
-        var last: CMSampleBuffer?
+        var last: CMSampleBuffer?, told = -1.0
         while let sample = try from.copyNextSampleBuffer() ?? filler(kind, after: last) {
             try Task.checkCancellation()
             for o in outputs {
@@ -150,7 +154,8 @@ private final class Source: @unchecked Sendable {
                     throw EncodeError.failed(o.writer.error?.localizedDescription ?? "")
                 }
             }
-            at(sample.presentationTimeStamp.seconds)
+            let time = sample.presentationTimeStamp.seconds
+            if time - told >= max(0.1, length.seconds / 500) { (told, _) = (time, at(time)) }
             last = sample
         }
         for o in outputs { (kind == .video ? o.video : o.audio)!.markAsFinished() }

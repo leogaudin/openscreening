@@ -27,7 +27,7 @@ private let environment = ProcessInfo.processInfo.environment
         let film = try await clip(seconds: 2, width: 1280, height: 720)
         let folder = URL.temporaryDirectory.appending(path: "live-\(UUID().uuidString)")
         defer { for url in [film, folder] { try? FileManager.default.removeItem(at: url) } }
-        let ready = try await Studio().prepare(film, title: "Zanzibar 1964", into: folder)
+        let ready = try await Studio().prepare(Original(film), title: "Zanzibar 1964", into: folder)
         let keys: [String] = ready.details.renditions.map { "\(ready.slug).files/\($0.file)" }
         try #require(keys.count == 2)
 

@@ -20,6 +20,10 @@ name = "engine"
 path = "tests/engine.rs" # Without it, the image could not be built: the tests are not in there.
 required-features = ["encryption"]
 
+[[test]]
+name = "matroska"
+path = "tests/matroska.rs"
+
 [dependencies]
 any_ascii = "0.3"
 base64 = "0.23"

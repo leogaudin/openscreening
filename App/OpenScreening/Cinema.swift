@@ -5,20 +5,19 @@ import ScreeningKit
 
 /// A film being prepared: what the person has chosen so far.
 struct Draft {
-    var source: URL
+    var original: Original
     var place: Film.Place
-    var info: FilmInfo
     var title: String
     var by: String
     var note = ""
     var kind = Film.Kind.link
     var password = Draft.words()
-    var captions: [Captions] = []
     var posterAt: Double
     var poster: NSImage?
     var isUltra = false
     var asksForNotes = false
 
+    var info: FilmInfo { original.info }
     var ladder: Ladder { isUltra ? .ultra : .standard }
 
     var access: Access {
@@ -180,12 +179,13 @@ final class Cinema {
         guard !isWorking else { return }
         _ = url.startAccessingSecurityScopedResource()
         do {
-            let info = try await Encoder.inspect(url)
+            let original = try await Original(url, helper: Self.workFolder())
             let name = url.deletingPathExtension().lastPathComponent.replacing("_", with: " ")
-            let cover = await Studio.goodCover(url, duration: info.duration)
+            let cover = await Studio.goodCover(original.film, duration: original.info.duration)
             job = nil
+            draft?.original.close()
             let place = relay == nil ? .storage : UserDefaults.standard.string(forKey: "place").flatMap(Film.Place.init) ?? .mac
-            draft = Draft(source: url, place: place, info: info, title: name, by: UserDefaults.standard.string(forKey: "by") ?? "", posterAt: cover)
+            draft = Draft(original: original, place: place, title: name, by: UserDefaults.standard.string(forKey: "by") ?? "", posterAt: cover)
             await refreshPoster()
         } catch {
             message = error.localizedDescription
@@ -193,7 +193,7 @@ final class Cinema {
     }
 
     func refreshPoster() async {
-        guard let draft, let data = try? await Studio.poster(draft.source, at: draft.posterAt), self.draft?.source == draft.source else { return }
+        guard let draft, let data = try? await Studio.poster(draft.original.film, at: draft.posterAt), self.draft?.original.film == draft.original.film else { return }
         self.draft?.poster = NSImage(data: data)
     }
 
@@ -210,7 +210,7 @@ final class Cinema {
             do {
                 try Self.checkRoom(for: draft)
                 let ready = try await Studio(encoder: Encoder(ladder: draft.ladder)).prepare(
-                    draft.source, title: draft.title, by: draft.by, note: draft.note, captions: draft.captions, posterAt: draft.posterAt,
+                    draft.original, title: draft.title, by: draft.by, note: draft.note, posterAt: draft.posterAt,
                     asksForNotes: draft.asksForNotes, named: draft.kind == .open, into: folder
                 ) { share in Task { @MainActor in if case .converting = self.job { self.job = .converting(share) } } }
                 converted = ready
@@ -294,6 +294,7 @@ final class Cinema {
 
     func close() {
         forgetConverted()
+        draft?.original.close()
         draft = nil
         job = nil
     }

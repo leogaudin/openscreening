@@ -8,6 +8,8 @@ pub mod ffi;
 pub mod film;
 pub mod ladder;
 pub mod library;
+pub mod matroska;
+pub mod movie;
 pub mod mp4;
 pub mod notes;
 pub mod relay;

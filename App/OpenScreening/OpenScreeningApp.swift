@@ -2,11 +2,27 @@ import ScreeningKit
 import SwiftUI
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
-    var cinema: Cinema?
+    var cinema: Cinema? { didSet { openWaiting() } }
+    private var waiting: URL?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(sheetOpens), name: NSWindow.willBeginSheetNotification, object: nil)
+        #if DEBUG
+        if Debug.isUnseen { cinema = Debug.runUnseen() }
+        #endif
+    }
+
+    /// From the Finder. When that starts the app, the film arrives before the window.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        waiting = urls.first
+        openWaiting()
+    }
+
+    private func openWaiting() {
+        guard let cinema, let film = waiting else { return }
+        waiting = nil
+        Task { await cinema.open(film) }
     }
 
     @objc private func wake() { cinema?.wake() }
@@ -43,7 +59,7 @@ struct OpenScreeningApp: App {
             Group {
                 switch opened {
                 case .success(let cinema):
-                    ContentView(cinema: cinema).onAppear { delegate.cinema = cinema }
+                    ContentView(cinema: cinema).onAppear { appeared(cinema) }
                         .task { cinema.keepShowing(); await cinema.redeemOpenPurchases() }
                 case .failure(let error):
                     ContentUnavailableView("The library could not be read", systemImage: "film", description: Text(error.localizedDescription))
@@ -66,6 +82,13 @@ struct OpenScreeningApp: App {
         } label: {
             Image(systemName: "film").accessibilityLabel("OpenScreening")
         }
+    }
+
+    private func appeared(_ cinema: Cinema) {
+        #if DEBUG
+        if Debug.isUnseen { return }
+        #endif
+        delegate.cinema = cinema
     }
 
     private var shown: [Film] { (try? opened.get().shown) ?? [] }

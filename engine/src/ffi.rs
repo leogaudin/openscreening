@@ -10,7 +10,7 @@ use crate::relay::{self, Question};
 use crate::storage::{self, Storage};
 use crate::tracks::{self, Chapter, Cue, Track};
 use crate::vault::Vault;
-use crate::{Error, Result, bytes, system, version};
+use crate::{Error, Result, bytes, matroska, system, version};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
@@ -72,6 +72,11 @@ enum Call {
     Chapters {
         chapters: Vec<Chapter>,
         duration: f64,
+    },
+    /// Writes a small film `into` a file that Apple's frameworks can read instead of this MKV or WebM. Nothing for other files.
+    Matroska {
+        file: PathBuf,
+        into: PathBuf,
     },
     Upload {
         film: Parts,
@@ -268,6 +273,7 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
             let (mut labels, some) = (vec![], tracks.iter().filter(|t| !t.cues.is_empty()));
             json(some.map(|t| tracks::captions(&t.track, tracks::web_vtt(&t.cues), &mut labels)).collect::<Vec<_>>())
         }
+        Call::Matroska { file, into } => json(matroska::open(&file, &into)?),
         Call::Chapters { chapters, duration } => json(tracks::chapters(chapters, duration)),
         Call::Upload { film, access, address } => {
             let film = Prepared::try_from(film)?;

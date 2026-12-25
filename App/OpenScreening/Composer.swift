@@ -41,25 +41,37 @@ struct Composer: View {
                 .scrollIndicators(.never).scrollClipDisabled()
 
                 VStack(alignment: .leading, spacing: 20) {
-                    if cinema.relay != nil {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Where it plays from").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
-                            Choice(options: [(.mac, "This Mac"), (.storage, "My storage")], selection: draft.place)
-                            Text(current.place == .mac ? "Nothing to set up. Viewers can watch while this Mac is awake." : "Always online, in your own bucket.")
-                                .font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            if cinema.relay != nil {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Where it plays from").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
+                                    Choice(options: [(.mac, "This Mac"), (.storage, "My storage")], selection: draft.place)
+                                    Text(current.place == .mac ? "Nothing to set up. Viewers can watch while this Mac is awake." : "Always online, in your own bucket.")
+                                        .font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                                }
+                            }
+                            Audience(kind: draft.kind, password: draft.password, place: current.place)
+                            if current.original.sounds.count > 1 {
+                                tracks("Sound", current.original.sounds.map(\.label)) { cinema.draft?.original.sounds.remove(at: $0) }
+                            }
+                            if !current.original.missing.isEmpty {
+                                Text("This film also has sound in \(current.original.missing.formatted()), which macOS can't read. It stays out.")
+                                    .font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                            }
+                            tracks("Captions", current.original.captions.map(\.label), remove: { cinema.draft?.original.captions.remove(at: $0) }, add: { isAddingCaptions = true })
+                            Toggle(isOn: draft.asksForNotes) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Ask for notes").font(.system(size: 14, weight: .semibold))
+                                    Text("Viewers can write about any moment and send it to you.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .toggleStyle(.switch).controlSize(.small).tint(Palette.bulb)
                         }
+                        .padding(2)
                     }
-                    Audience(kind: draft.kind, password: draft.password, place: current.place)
-                    captions(current)
-                    Toggle(isOn: draft.asksForNotes) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Ask for notes").font(.system(size: 14, weight: .semibold))
-                            Text("Viewers can write about any moment and send it to you.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .toggleStyle(.switch).controlSize(.small).tint(Palette.bulb)
-                    Spacer(minLength: 0)
+                    .scrollIndicators(.never).scrollBounceBehavior(.basedOnSize)
                     if current.place == .storage, cinema.storage == nil {
                         Button("Connect storage") { cinema.sheet = .storage }.buttonStyle(Primary(large: true))
                     } else {
@@ -77,7 +89,7 @@ struct Composer: View {
                     for file in files {
                         _ = file.startAccessingSecurityScopedResource()
                         defer { file.stopAccessingSecurityScopedResource() }
-                        cinema.draft?.captions.append(try Captions(file: file))
+                        cinema.draft?.original.captions.append(try Captions(file: file))
                     }
                 } catch {
                     cinema.message = error.localizedDescription
@@ -102,19 +114,20 @@ struct Composer: View {
     }
 
     private func facts(_ d: Draft) -> String {
-        "\(clock(d.info.duration)) · \(d.info.width) × \(d.info.height) · \(Int(d.info.frameRate.rounded())) frames/s" + (d.info.hasAudio ? "" : " · no sound")
+        "\(clock(d.info.duration)) · \(d.info.width) × \(d.info.height) · \(Int(d.info.frameRate.rounded())) frames/s" + (d.info.hasAudio ? "" : " · no sound") + (d.original.chapters.isEmpty ? "" : " · \(d.original.chapters.count) chapters")
             + " · about \(d.ladder.bytes(for: d.info).fileSize)" + (d.place == .mac ? "" : " online")
     }
 
-    private func captions(_ current: Draft) -> some View {
+    /// The languages that viewers can choose. A click takes one away.
+    private func tracks(_ name: String, _ labels: [String], remove: @escaping (Int) -> Void, add: (() -> Void)? = nil) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Captions").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
-            HStack(spacing: 8) {
-                ForEach(Array(current.captions.enumerated()), id: \.offset) { index, c in
-                    Button { cinema.draft?.captions.remove(at: index) } label: { Label(c.label, systemImage: "xmark") }
-                        .buttonStyle(Secondary()).accessibilityLabel("Remove \(c.label) captions")
+            Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
+            Flow(spacing: 8) {
+                ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
+                    Button { remove(index) } label: { Label(label, systemImage: "xmark").lineLimit(1) }
+                        .buttonStyle(Secondary()).accessibilityLabel("Remove \(label), \(name)")
                 }
-                Button(current.captions.isEmpty ? "Add an SRT or VTT file" : "Add") { isAddingCaptions = true }.buttonStyle(Secondary())
+                if let add { Button(labels.isEmpty ? "Add an SRT or VTT file" : "Add", action: add).buttonStyle(Secondary()) }
             }
         }
     }

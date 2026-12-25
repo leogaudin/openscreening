@@ -122,20 +122,18 @@ public struct Studio: Sendable {
     public static func newKey() throws -> Data { try Engine.bytes("newMaster") }
 
     /// Converts and encrypts a film into `folder`. Nothing is uploaded yet. `named` puts the title in the address, which
-    /// everybody who sees the link or the storage can read. Without `sounds`, viewers can choose every sound of the film.
-    public func prepare(_ film: URL, title: String, by: String = "", note: String = "", captions: [Captions] = [], sounds: [Mix]? = nil, posterAt: Double? = nil,
+    /// everybody who sees the link or the storage can read.
+    public func prepare(_ original: Original, title: String, by: String = "", note: String = "", posterAt: Double? = nil,
                         asksForNotes: Bool = false, named: Bool = false, into folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Prepared {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let master = try Self.newKey(), info = try await Encoder.inspect(film)
-        var mixes = sounds
-        if mixes == nil { mixes = try await Encoder.sounds(of: film) }
-        let made = try await encoder.encode(film, sounds: mixes ?? [], into: folder, master: master, progress: progress)
+        let master = try Self.newKey(), (film, info) = (original.film, original.info)
+        let made = try await encoder.encode(film, sounds: original.sounds, into: folder, master: master, progress: progress)
         var cover = posterAt
         if cover == nil { cover = await Self.goodCover(film, duration: info.duration) }
         let details = Details(
             title: title, by: by, note: note, duration: info.duration, width: info.width, height: info.height, frameRate: info.frameRate,
-            asksForNotes: asksForNotes, poster: try await Self.poster(film, at: cover ?? 0), captions: captions, renditions: made.renditions,
-            sounds: made.sounds, chapters: await Encoder.chapters(of: film))
+            asksForNotes: asksForNotes, poster: try await Self.poster(film, at: cover ?? 0), captions: original.captions, renditions: made.renditions,
+            sounds: made.sounds, chapters: original.chapters)
         return Prepared(slug: try Engine.ask("slug", ["title": named ? title : ""]), folder: folder, master: master, details: details)
     }
 

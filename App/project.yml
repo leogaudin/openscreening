@@ -41,6 +41,9 @@ targets:
         OpenScreeningShop: $(SHOP)
         OpenScreeningSite: $(SITE_ADDRESS)
         LSApplicationCategoryType: public.app-category.video
+        # "Open With" in the Finder, and films dropped on the icon.
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: Film, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, LSItemContentTypes: [public.movie] }
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     entitlements:

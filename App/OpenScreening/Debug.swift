@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Opens the app in a given state and takes a picture of its window:
 ///
-///     OpenScreening -debugStage foyer|empty|compose|password|converting|done|failed|storage|notes|audience|downloads|credit|relay|account
+///     OpenScreening -debugStage foyer|empty|compose|opened|password|converting|done|failed|storage|notes|audience|downloads|credit|relay|account
 ///                   -debugFilm <file> -debugFilms <folder> -debugSnapshot <name> -debugSize 1120x740 -appearance dark|light
 ///                   -debugStart YES to really convert and show, with the storage from the S3_ variables or the relay from RELAY_URL
 ///                   -debugOwnRelay <address> -debugOwnKey <key> to move the films to another relay and back again
@@ -13,6 +13,7 @@ import SwiftUI
 ///                   -debugShop apple for the version from the App Store
 ///                   -debugSite <address> where version.json says which version is the newest
 ///                   -debugStay YES to close the window afterwards and keep running
+///                   -debugUnseen YES to draw in a window that never opens: the only way while the screen is locked
 ///
 /// Files are read from and written to the app's own temporary folder. Debug builds only.
 @MainActor
@@ -39,8 +40,25 @@ enum Debug {
         return cinema
     }
 
+    private static var unseen: (window: NSWindow, cinema: Cinema)?
+    private static var isRunning = false
+    static var isUnseen: Bool { UserDefaults.standard.bool(forKey: "debugUnseen") }
+
+    static func runUnseen() -> Cinema? {
+        guard let cinema = try? cinema() else { return nil }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 740), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.titlebarAppearsTransparent = true
+        window.appearance = NSAppearance(named: UserDefaults.standard.string(forKey: "appearance") == "light" ? .aqua : .darkAqua)
+        window.contentView = NSHostingView(rootView: ContentView(cinema: cinema))
+        unseen = (window, cinema)
+        Task { await run(cinema) }
+        return cinema
+    }
+
     static func run(_ cinema: Cinema) async {
         let defaults = UserDefaults.standard
+        guard isUnseen ? unseen?.cinema === cinema : true, !isRunning else { return }
+        isRunning = true
         guard let stage = defaults.string(forKey: "debugStage") else { return }
         if let size = defaults.string(forKey: "debugSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
             NSApp.windows.first { $0.isVisible }?.setContentSize(CGSize(width: size[0], height: size[1]))
@@ -51,6 +69,8 @@ enum Debug {
             cinema.draft?.title = defaults.string(forKey: "debugTitle") ?? cinema.draft?.title ?? ""
             cinema.draft?.by = defaults.string(forKey: "debugBy") ?? ""
         }
+        // With a film from the Finder: open -a OpenScreening.app film.mkv --args -debugStage opened …
+        while stage == "opened", cinema.draft == nil, cinema.message == nil { try? await Task.sleep(for: .milliseconds(100)) }
         switch stage {
         case "password": cinema.draft?.kind = .password
         case "converting": cinema.job = .converting(0.62)
@@ -74,7 +94,7 @@ enum Debug {
             switch cinema.job {
             case .done(let film): text = "done " + cinema.library.link(film).absoluteString
             case .failed(let why): text = "failed " + why
-            default: text = "stopped"
+            default: text = "stopped " + (cinema.message ?? "without a reason")
             }
             try? text.write(to: temporary.appending(path: "debug-result.txt"), atomically: true, encoding: .utf8)
             if defaults.bool(forKey: "debugStay") {
@@ -109,7 +129,7 @@ enum Debug {
             try? await Task.sleep(for: .milliseconds(800))
             snapshot(name, of: window)
         } else {
-            snapshot(name, of: NSApp.windows.first { $0.isVisible })
+            snapshot(name, of: unseen?.window ?? NSApp.windows.first { $0.isVisible })
         }
         // Without the question that people get while their films are showing.
         exit(0)

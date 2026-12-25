@@ -26,7 +26,7 @@ struct ContentView: View {
         .foregroundStyle(Palette.ink)
         .tint(Palette.bulbText)
         .ignoresSafeArea()
-        .animation(.smooth(duration: 0.35), value: cinema.draft?.source)
+        .animation(.smooth(duration: 0.35), value: cinema.draft?.original.film)
         .animation(.smooth(duration: 0.35), value: cinema.job == nil)
         .dropDestination(for: URL.self) { urls, _ in
             guard let url = urls.first else { return false }
