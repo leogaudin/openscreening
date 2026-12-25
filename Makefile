@@ -21,8 +21,9 @@ $(ENGINE): engine/Cargo.toml engine/Cargo.lock engine/include/openscreening.h en
 project: $(ENGINE) ## Generate the Xcode project (needs XcodeGen)
 	@cd App && xcodegen generate --quiet
 
+# With one thread for all of Swift, a task that blocks its thread hangs here and not only on small Macs.
 test: $(ENGINE) ## Test the Mac side
-	@swift test
+	@LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test
 
 test-engine: ## Test the engine and the command line
 	@cd engine && cargo fmt --check && cargo clippy --quiet --locked --all-targets -- -D warnings && cargo test --quiet --locked

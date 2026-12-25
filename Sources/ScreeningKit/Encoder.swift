@@ -114,11 +114,11 @@ public struct Encoder: Sendable {
         // The readers are only used by the task that gets them.
         nonisolated(unsafe) let (picture, tones) = (video, heard)
         try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask {
+            group.addTask(executorPreference: Lane()) {
                 try await source.pump(.video, from: picture, to: pictures) { progress(min(1, $0 / max(info.duration, 0.001))) }
             }
             for index in tones.indices {
-                group.addTask { try await source.pump(.audio, from: tones[index], to: isInside ? pictures : [alone[index]]) { _ in } }
+                group.addTask(executorPreference: Lane()) { try await source.pump(.audio, from: tones[index], to: isInside ? pictures : [alone[index]]) { _ in } }
             }
             try await group.waitForAll()
         }
@@ -126,6 +126,17 @@ public struct Encoder: Sendable {
         var done: [Rendition] = []
         for o in outputs { done.append(try await o.finish()) }
         return (Array(done.prefix(pictures.count)), zip(alone.isEmpty ? [] : sounds, done.dropFirst(pictures.count)).map { Sound(label: $0.label, language: $0.language, rendition: $1) })
+    }
+}
+
+/// A thread for one reader. Reading a sample can wait for the other readers, and Swift's own threads are as few as the Mac's
+/// cores: with several sounds, all of them would wait, and no one would be left to go on.
+private final class Lane: TaskExecutor {
+    private let queue = DispatchQueue(label: "org.leogaudin.openscreening.reader", qos: .userInitiated)
+
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
     }
 }
 
