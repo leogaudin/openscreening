@@ -29,6 +29,11 @@ Then open **Relay** in the app and enter the address and the key.
 The free plan is enough for up to 300 viewings of a 10-minute film a day. After that films stop until the next day, and
 nothing is charged. The paid plan starts at $5 a month. Traffic costs nothing on either.
 
+**With a domain of your own**, films start sooner. Cloudflare normally waits for the whole answer of your Mac before the relay
+gets it. A rule switches that off: under **Rules > Configuration Rules**, for your relay's host and paths that start with
+`/v1/answer/`, set **Request Body Buffering** to **None**. The free plan has these rules. They don't work for `workers.dev`
+addresses.
+
 In Spain, some providers block Cloudflare addresses during football matches. Viewers there may not reach the relay then.
 
 ## Run your own on a server
