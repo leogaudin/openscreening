@@ -7,7 +7,7 @@ Use a new bucket only for films, and a key that only opens that bucket.
 
 ## Cloudflare R2
 
-The easiest to start with: in December 2026 the first 10 GB are free, more costs $0.015 per GB a month, and views cost
+The easiest to start with: the first 10 GB are free, more costs $0.0185 per GB a month from January 2027, and views cost
 nothing ([prices](https://developers.cloudflare.com/r2/pricing/)). A 90-minute film in 1080p takes about 8 GB.
 
 1. In the Cloudflare dashboard, open **R2** and create a bucket.
