@@ -3,6 +3,7 @@
 use crate::captions::Captions;
 use crate::storage::Step;
 use crate::system::random;
+use crate::tracks::Chapter;
 use crate::vault::{Lock, Vault};
 use crate::{Error, Result, bytes};
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,15 @@ impl Door {
     }
 }
 
+/// Sound with a file of its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Sound {
+    pub label: String,
+    pub language: String,
+    /// Without a picture: its width and height are 0. Its pieces are locked as if it came after the last quality.
+    pub rendition: Rendition,
+}
+
 /// One quality of the film: a single file, and where each piece of a few seconds sits in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Rendition {
@@ -70,7 +80,7 @@ impl Rendition {
             file,
             width,
             height,
-            codecs: crate::mp4::codecs(&header, audio),
+            codecs: crate::mp4::codecs(&header, width > 0, audio),
             peak: pieces.iter().map(|p| ((p.length * 8) as f64 / p.duration) as u64).max().unwrap_or(0),
             average: if time > 0. { ((size * 8) as f64 / time) as u64 } else { 0 },
             header,
@@ -121,8 +131,20 @@ pub struct Details {
     pub poster: Vec<u8>,
     pub captions: Vec<Captions>,
     pub renditions: Vec<Rendition>,
+    /// Only when the film has several, with the usual one first. A single sound travels with the picture: that starts sooner.
+    #[serde(default)]
+    pub sounds: Vec<Sound>,
+    #[serde(default)]
+    pub chapters: Vec<Chapter>,
     #[serde(default)]
     pub downloads: Vec<Download>,
+}
+
+impl Details {
+    /// Every file with video or sound.
+    pub fn files(&self) -> impl Iterator<Item = &Rendition> {
+        self.renditions.iter().chain(self.sounds.iter().map(|s| &s.rendition))
+    }
 }
 
 /// What the page says in the clear.
@@ -163,7 +185,7 @@ pub const COVER: &str = "cover.jpg";
 
 impl Prepared {
     pub fn bytes(&self) -> u64 {
-        self.details.renditions.iter().map(Rendition::bytes).sum()
+        self.details.files().map(Rendition::bytes).sum()
     }
 
     /// The film's part of the page, as JSON.
@@ -221,8 +243,7 @@ impl Prepared {
     pub fn upload(&self, door: &Door, address: &str) -> Result<Vec<Step>> {
         let files = self
             .details
-            .renditions
-            .iter()
+            .files()
             .map(|r| Step::put_file(format!("{}.files/{}", self.slug, r.file), self.folder.join(&r.file), r.bytes(), false));
         Ok(files.chain(self.publish(door, address)?).collect())
     }

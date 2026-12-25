@@ -1,3 +1,4 @@
+use crate::tracks::language;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 
@@ -10,16 +11,31 @@ pub struct Captions {
 
 impl Captions {
     /// Reads .vtt or .srt. `film.fr.srt` gives French; without a language in the name it is English.
-    pub fn new(file_name: &str, text: &str) -> Result<Self> {
-        let code = file_name.rsplit('.').nth(1).filter(|_| file_name.matches('.').count() > 1).unwrap_or("").replace('_', "-");
-        let (language, label) = match (language(code.split('-').next().unwrap()), code.split_once('-')) {
-            (Some(name), Some((_, region))) => (code.clone(), format!("{name} ({region})")),
-            (Some(name), None) => (code.clone(), name.to_owned()),
-            (None, _) => ("en".to_owned(), "English".to_owned()),
-        };
-        Ok(Self { label, language, vtt: web_vtt(text)? })
+    pub fn new(file_name: &str, file: &[u8]) -> Result<Self> {
+        let code = file_name.rsplit('.').nth(1).filter(|_| file_name.matches('.').count() > 1).unwrap_or("");
+        let (language, label) = language(code).unwrap_or(("en".into(), "English".into()));
+        Ok(Self { label, language, vtt: web_vtt(&text(file))? })
     }
 }
+
+/// Old subtitle files are often in the letters of old Windows, and some are in UTF-16.
+pub fn text(file: &[u8]) -> String {
+    let wide = |read: fn([u8; 2]) -> u16| String::from_utf16_lossy(&file[2..].as_chunks::<2>().0.iter().map(|two| read(*two)).collect::<Vec<_>>());
+    match file {
+        [0xFF, 0xFE, ..] => wide(u16::from_le_bytes),
+        [0xFE, 0xFF, ..] => wide(u16::from_be_bytes),
+        _ => match std::str::from_utf8(file) {
+            Ok(text) => text.to_owned(),
+            Err(_) => file.iter().map(|b| if (0x80..0xA0).contains(b) { WINDOWS[*b as usize - 0x80] } else { *b as char }).collect(),
+        },
+    }
+}
+
+/// What Windows-1252 has where Latin-1 has nothing to show.
+const WINDOWS: [char; 32] = [
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜',
+    '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
+];
 
 pub fn web_vtt(text: &str) -> Result<String> {
     let text = text.replace('\u{FEFF}', "").replace("\r\n", "\n").replace('\r', "\n");
@@ -29,24 +45,22 @@ pub fn web_vtt(text: &str) -> Result<String> {
     if !text.contains("-->") {
         return Err(Error::NotCaptions);
     }
-    // SRT differs in the header and in the comma before the milliseconds.
-    let lines = text.split('\n').map(|line| if line.contains("-->") { line.replace(',', ".") } else { line.to_owned() });
+    // SRT differs in the header, in the comma before the milliseconds, and in marks like {\an8}, which browsers would show.
+    let lines = text.split('\n').map(|line| if line.contains("-->") { line.replace(',', ".") } else { without_marks(line) });
     Ok(format!("WEBVTT\n\n{}", lines.collect::<Vec<_>>().join("\n")))
 }
 
-/// The English name of a language, from its two letters (ISO 639-1).
-fn language(code: &str) -> Option<&'static str> {
-    let code = code.to_ascii_lowercase();
-    let mut all = LANGUAGES.split(' ').filter_map(|entry| entry.split_once(':'));
-    all.find(|(c, _)| *c == code).map(|(_, name)| name)
+fn without_marks(line: &str) -> String {
+    let (mut out, mut rest) = (String::new(), line);
+    while let Some((before, mark)) = rest.split_once("{\\") {
+        let Some((_, after)) = mark.split_once('}') else { break };
+        out += before;
+        rest = after;
+    }
+    out + rest
 }
 
-const LANGUAGES: &str = "af:Afrikaans am:Amharic ar:Arabic az:Azerbaijani be:Belarusian bg:Bulgarian bn:Bengali br:Breton bs:Bosnian ca:Catalan cs:Czech \
-cy:Welsh da:Danish de:German el:Greek en:English eo:Esperanto es:Spanish et:Estonian eu:Basque fa:Persian fi:Finnish fo:Faroese fr:French ga:Irish \
-gd:Gaelic gl:Galician gu:Gujarati ha:Hausa he:Hebrew hi:Hindi hr:Croatian hu:Hungarian hy:Armenian id:Indonesian ig:Igbo is:Icelandic it:Italian \
-ja:Japanese jv:Javanese ka:Georgian kk:Kazakh km:Khmer kn:Kannada ko:Korean ku:Kurdish ky:Kyrgyz la:Latin lb:Luxembourgish lo:Lao lt:Lithuanian \
-lv:Latvian mg:Malagasy mi:Māori mk:Macedonian ml:Malayalam mn:Mongolian mr:Marathi ms:Malay mt:Maltese my:Burmese nb:Norwegian ne:Nepali nl:Dutch \
-nn:Norwegian no:Norwegian oc:Occitan pa:Punjabi pl:Polish ps:Pashto pt:Portuguese qu:Quechua ro:Romanian ru:Russian rw:Kinyarwanda sd:Sindhi \
-si:Sinhala sk:Slovak sl:Slovenian sm:Samoan sn:Shona so:Somali sq:Albanian sr:Serbian st:Sotho su:Sundanese sv:Swedish sw:Swahili ta:Tamil te:Telugu \
-tg:Tajik th:Thai ti:Tigrinya tk:Turkmen tl:Tagalog tr:Turkish tt:Tatar ug:Uyghur uk:Ukrainian ur:Urdu uz:Uzbek vi:Vietnamese wo:Wolof xh:Xhosa \
-yi:Yiddish yo:Yoruba zh:Chinese zu:Zulu";
+/// Text that WebVTT must not read as tags.
+pub fn plain(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}

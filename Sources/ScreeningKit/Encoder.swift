@@ -62,20 +62,12 @@ public struct Encoder: Sendable {
             hasAudio: try await !asset.loadTracks(withMediaType: .audio).isEmpty)
     }
 
-    /// Films with several languages have a track for each, and only one of them is on. Cameras have a track for each microphone, all on.
-    static func heard(in asset: AVAsset) async throws -> [AVAssetTrack] {
-        let tracks = try await asset.loadTracks(withMediaType: .audio)
-        var on: [AVAssetTrack] = []
-        for track in tracks where try await track.load(.isEnabled) { on.append(track) }
-        return on.isEmpty ? Array(tracks.prefix(1)) : on
-    }
-
     /// Every piece is locked with the film's key before it reaches the disk.
-    func encode(_ url: URL, into folder: URL, master: Data, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [Rendition] {
+    func encode(_ url: URL, sounds: [Mix], into folder: URL, master: Data, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> (renditions: [Rendition], sounds: [Sound]) {
         let info = try await Self.inspect(url)
         let asset = AVURLAsset(url: url)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
-        let audioTracks = try await Self.heard(in: asset)
+        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         let reader = try AVAssetReader(asset: asset)
 
         // The composition turns phone footage upright and brings HDR and wide colour to what every browser shows.
@@ -90,40 +82,47 @@ public struct Encoder: Sendable {
         video.alwaysCopiesSampleData = false
         reader.add(video)
 
-        var audio: AVAssetReaderAudioMixOutput?
-        if !audioTracks.isEmpty {
+        let heard = sounds.map { sound in
             let mix = AVAssetReaderAudioMixOutput(
-                audioTracks: audioTracks,
+                audioTracks: sound.tracks.map { audioTracks[$0] },
                 audioSettings: [
                     AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
                     AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false,
                     AVLinearPCMIsNonInterleaved: false,
                 ])
             reader.add(mix)
-            audio = mix
+            return mix
         }
 
-        let outputs = try ladder.outputs(for: info).enumerated().map { index, output in
-            try Output(output, index: index, into: folder, frameRate: info.frameRate, pieceLength: pieceLength, audio: audio != nil, master: master)
+        // One sound goes into every quality. With several, each has a file of its own, and the qualities have none.
+        let isInside = sounds.count == 1
+        let pictures = try ladder.outputs(for: info).enumerated().map { index, output in
+            try Output("\(output.size).bin", picture: (output, info.frameRate), sound: isInside, index: index, into: folder, pieceLength: pieceLength, master: master)
         }
+        let alone = try (isInside ? [] : sounds).indices.map { index in
+            try Output("sound-\(index + 1).bin", picture: nil, sound: true, index: pictures.count + index, into: folder, pieceLength: pieceLength, master: master)
+        }
+        let outputs = pictures + alone
 
         guard reader.startReading() else { throw EncodeError.failed(reader.error?.localizedDescription ?? "") }
         for o in outputs { try o.start() }
 
-        let source = Source(reader: reader, video: video, audio: audio, length: try await asset.load(.duration), frame: composition.frameDuration)
+        let source = Source(reader: reader, length: try await asset.load(.duration), frame: composition.frameDuration)
+        // The readers are only used by the task that gets them.
+        nonisolated(unsafe) let (picture, tones) = (video, heard)
         try await withThrowingTaskGroup(of: Void.self) { group in
             group.addTask {
-                try await source.pump(.video, to: outputs) { progress(min(1, $0 / max(info.duration, 0.001))) }
+                try await source.pump(.video, from: picture, to: pictures) { progress(min(1, $0 / max(info.duration, 0.001))) }
             }
-            if audio != nil {
-                group.addTask { try await source.pump(.audio, to: outputs) { _ in } }
+            for index in tones.indices {
+                group.addTask { try await source.pump(.audio, from: tones[index], to: isInside ? pictures : [alone[index]]) { _ in } }
             }
             try await group.waitForAll()
         }
         if reader.status == .failed { throw EncodeError.failed(reader.error?.localizedDescription ?? "") }
         var done: [Rendition] = []
         for o in outputs { done.append(try await o.finish()) }
-        return done
+        return (Array(done.prefix(pictures.count)), zip(alone.isEmpty ? [] : sounds, done.dropFirst(pictures.count)).map { Sound(label: $0.label, language: $0.language, rendition: $1) })
     }
 }
 
@@ -132,22 +131,17 @@ public struct Encoder: Sendable {
 private final class Source: @unchecked Sendable {
     enum Kind { case video, audio }
     let reader: AVAssetReader
-    let video: AVAssetReaderOutput
-    let audio: AVAssetReaderOutput?
     let length: CMTime
     let frame: CMTime
 
-    init(reader: AVAssetReader, video: AVAssetReaderOutput, audio: AVAssetReaderOutput?, length: CMTime, frame: CMTime) {
-        (self.reader, self.video, self.audio, self.length, self.frame) = (reader, video, audio, length, frame)
-    }
+    init(reader: AVAssetReader, length: CMTime, frame: CMTime) { (self.reader, self.length, self.frame) = (reader, length, frame) }
 
-    func pump(_ kind: Kind, to outputs: [Output], at: @escaping (Double) -> Void) async throws {
-        let from = kind == .video ? video : audio!
+    func pump(_ kind: Kind, from: AVAssetReaderOutput, to outputs: [Output], at: @escaping (Double) -> Void) async throws {
         var last: CMSampleBuffer?
         while let sample = try from.copyNextSampleBuffer() ?? filler(kind, after: last) {
             try Task.checkCancellation()
             for o in outputs {
-                let input = kind == .video ? o.video : o.audio!
+                let input = (kind == .video ? o.video : o.audio)!
                 while !input.isReadyForMoreMediaData {
                     if o.writer.status == .failed { throw EncodeError.failed(o.writer.error?.localizedDescription ?? "") }
                     try await Task.sleep(for: .milliseconds(3))
@@ -159,7 +153,7 @@ private final class Source: @unchecked Sendable {
             at(sample.presentationTimeStamp.seconds)
             last = sample
         }
-        for o in outputs { (kind == .video ? o.video : o.audio!).markAsFinished() }
+        for o in outputs { (kind == .video ? o.video : o.audio)!.markAsFinished() }
     }
 
     /// What comes after the end of a track that is shorter than the film.
@@ -181,14 +175,15 @@ private final class Source: @unchecked Sendable {
     }
 }
 
+/// One file: a quality of the film, or one of its sounds.
 private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable {
     let writer: AVAssetWriter
-    let video: AVAssetWriterInput
+    let video: AVAssetWriterInput?
     let audio: AVAssetWriterInput?
     private let index: Int
     private let file: URL
     private let handle: FileHandle
-    private let output: Ladder.Output
+    private let size: (width: Int, height: Int)
     private let master: Data
     private let pieceLength: Double
     private var pieces: [Rendition.Piece] = []
@@ -198,8 +193,9 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
     private var header = Data()
     private var failure: Error?
 
-    init(_ output: Ladder.Output, index: Int, into folder: URL, frameRate: Double, pieceLength: Double, audio: Bool, master: Data) throws {
-        (self.output, self.index, self.pieceLength, self.master, file) = (output, index, pieceLength, master, folder.appending(path: "\(output.size).bin"))
+    init(_ name: String, picture: (output: Ladder.Output, frameRate: Double)?, sound: Bool, index: Int, into folder: URL, pieceLength: Double, master: Data) throws {
+        (self.index, self.pieceLength, self.master, file) = (index, pieceLength, master, folder.appending(path: name))
+        size = picture.map { ($0.output.width, $0.output.height) } ?? (0, 0)
         FileManager.default.createFile(atPath: file.path, contents: nil)
         handle = try FileHandle(forWritingTo: file)
         writer = AVAssetWriter(contentType: .mpeg4Movie)
@@ -207,30 +203,27 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         writer.preferredOutputSegmentInterval = CMTime(seconds: pieceLength / 2, preferredTimescale: 600)
         writer.initialSegmentStartTime = .zero
 
-        video = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: output.width, AVVideoHeightKey: output.height,
-            AVVideoScalingModeKey: AVVideoScalingModeResize,
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: output.bitrate,
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-                AVVideoMaxKeyFrameIntervalDurationKey: pieceLength / 2,
-                AVVideoExpectedSourceFrameRateKey: max(1, Int(frameRate.rounded())),
-                AVVideoAllowFrameReorderingKey: true,
-            ],
-        ])
-        video.expectsMediaDataInRealTime = false
-        writer.add(video)
-        if audio {
-            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
-                AVEncoderBitRateKey: 160_000,
+        video = picture.map { output, frameRate in
+            AVAssetWriterInput(mediaType: .video, outputSettings: [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: output.width, AVVideoHeightKey: output.height,
+                AVVideoScalingModeKey: AVVideoScalingModeResize,
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: output.bitrate,
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                    AVVideoMaxKeyFrameIntervalDurationKey: pieceLength / 2,
+                    AVVideoExpectedSourceFrameRateKey: max(1, Int(frameRate.rounded())),
+                    AVVideoAllowFrameReorderingKey: true,
+                ],
             ])
+        }
+        audio = !sound ? nil : AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 160_000,
+        ])
+        for input in [video, audio].compactMap(\.self) {
             input.expectsMediaDataInRealTime = false
             writer.add(input)
-            self.audio = input
-        } else {
-            self.audio = nil
         }
         super.init()
         writer.delegate = self
@@ -249,7 +242,8 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
             return
         }
         // Encoded sound can be a few milliseconds longer than the film. A piece with nothing else would stop the player.
-        guard let duration = segmentReport?.trackReports.first(where: { $0.mediaType == .video })?.duration.seconds, duration > 0 else { return }
+        let main = video == nil ? AVMediaType.audio : .video
+        guard let duration = segmentReport?.trackReports.first(where: { $0.mediaType == main })?.duration.seconds, duration > 0 else { return }
         piece += data
         self.duration += duration
         // The first four pieces are half as long, so that a film starts soon. Must match Cutter in mp4.rs.
@@ -276,6 +270,6 @@ private final class Output: NSObject, AVAssetWriterDelegate, @unchecked Sendable
         guard writer.status == .completed, !pieces.isEmpty, !header.isEmpty else {
             throw EncodeError.failed(writer.error?.localizedDescription ?? "No video came out.")
         }
-        return try Engine.ask("rendition", ["file": file.lastPathComponent, "width": output.width, "height": output.height, "audio": audio != nil, "pieces": pieces], header)
+        return try Engine.ask("rendition", ["file": file.lastPathComponent, "width": size.width, "height": size.height, "audio": audio != nil, "pieces": pieces], header)
     }
 }

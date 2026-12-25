@@ -42,7 +42,8 @@ Options:
   --title <text>        Name shown on the page (default: the file name)
   --by <text>           Who made it
   --note <text>         A line under the title
-  --captions <file>     A .vtt or .srt file (repeat for more languages, named like film.en.srt)
+  --captions <file>     A .vtt or .srt file (repeat for more languages, named like film.en.srt).
+                        Captions, languages and chapters inside the film come along by themselves
   --open                Anyone who finds the page can watch, and the title is in the address
   --password <text>     Ask for this password
                         Without either, the film opens only with the full link
@@ -144,7 +145,7 @@ impl Order {
                     let path = PathBuf::from(value()?);
                     let text = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
-                    o.captions.push(Captions::new(&name, &String::from_utf8_lossy(&text)).map_err(|e| format!("{}: {e}", path.display()))?);
+                    o.captions.push(Captions::new(&name, &text).map_err(|e| format!("{}: {e}", path.display()))?);
                 }
                 "--open" => o.access = Some(Access::Open),
                 "--link" => o.access = Some(Access::Link),
@@ -184,13 +185,16 @@ impl Order {
         };
         let began = Instant::now();
         let ready = convert::prepare(&film, wishes, folder, |share| progress("Converting", share))?;
-        let (count, megabytes) = (ready.details.renditions.len(), ready.bytes() as f64 / 1e6);
-        done(&format!(
-            "Converted {:.0} s of film in {:.0} s: {count} {}, {megabytes:.1} MB",
-            ready.details.duration,
-            began.elapsed().as_secs_f64(),
-            if count == 1 { "quality" } else { "qualities" }
-        ));
+        let d = &ready.details;
+        let made = [
+            (d.renditions.len(), "quality", "qualities"),
+            (d.sounds.len(), "sound", "sounds"),
+            (d.captions.len(), "caption track", "caption tracks"),
+            (d.chapters.len(), "chapter", "chapters"),
+        ];
+        let made: Vec<_> = made.iter().filter(|m| m.0 > 0).map(|(n, one, more)| format!("{n} {}", if *n == 1 { one } else { more })).collect();
+        let (time, megabytes) = (began.elapsed().as_secs_f64(), ready.bytes() as f64 / 1e6);
+        done(&format!("Converted {:.0} s of film in {time:.0} s: {}, {megabytes:.1} MB", d.duration, made.join(", ")));
         Ok(ready)
     }
 
@@ -238,7 +242,7 @@ fn only_convert(order: Order, out: &Path) -> Result<(), Failure> {
     let ready = order.convert(&work)?;
     let files = out.join(format!("{}.files", ready.slug));
     std::fs::create_dir(&files)?;
-    for r in &ready.details.renditions {
+    for r in ready.details.files() {
         std::fs::rename(work.join(&r.file), files.join(&r.file))?;
     }
     let (door, page) = (Door::new(&access, &ready.vault)?, format!("{}.html", ready.slug));

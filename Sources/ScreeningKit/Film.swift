@@ -28,7 +28,7 @@ public struct Captions: Codable, Sendable, Equatable {
 
     /// Reads .vtt or .srt. `film.fr.srt` gives French; without a language in the name it is English.
     public init(file: URL) throws {
-        self = try Engine.ask("captions", ["name": file.lastPathComponent, "text": String(contentsOf: file, encoding: .utf8)])
+        self = try Engine.ask("captions", ["name": file.lastPathComponent], Data(contentsOf: file))
     }
 }
 
@@ -47,7 +47,23 @@ public struct Details: Codable, Sendable, Equatable {
     public var poster: Data
     public var captions: [Captions]
     public var renditions: [Rendition]
+    /// Only when the film has several, with the usual one first. A single sound travels with the picture.
+    public var sounds: [Sound] = []
+    public var chapters: [Chapter] = []
     public var downloads: [Download] = []
+}
+
+/// Sound with a file of its own.
+public struct Sound: Codable, Sendable, Equatable {
+    public var label: String
+    public var language: String
+    public var rendition: Rendition
+}
+
+public struct Chapter: Codable, Sendable, Equatable {
+    /// Seconds.
+    public var time: Double
+    public var title: String
 }
 
 /// One quality of the film: a single file, and where each piece of a few seconds sits in it.
@@ -106,17 +122,20 @@ public struct Studio: Sendable {
     public static func newKey() throws -> Data { try Engine.bytes("newMaster") }
 
     /// Converts and encrypts a film into `folder`. Nothing is uploaded yet. `named` puts the title in the address, which
-    /// everybody who sees the link or the storage can read.
-    public func prepare(_ film: URL, title: String, by: String = "", note: String = "", captions: [Captions] = [], posterAt: Double? = nil,
+    /// everybody who sees the link or the storage can read. Without `sounds`, viewers can choose every sound of the film.
+    public func prepare(_ film: URL, title: String, by: String = "", note: String = "", captions: [Captions] = [], sounds: [Mix]? = nil, posterAt: Double? = nil,
                         asksForNotes: Bool = false, named: Bool = false, into folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Prepared {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let master = try Self.newKey(), info = try await Encoder.inspect(film)
-        let renditions = try await encoder.encode(film, into: folder, master: master, progress: progress)
+        var mixes = sounds
+        if mixes == nil { mixes = try await Encoder.sounds(of: film) }
+        let made = try await encoder.encode(film, sounds: mixes ?? [], into: folder, master: master, progress: progress)
         var cover = posterAt
         if cover == nil { cover = await Self.goodCover(film, duration: info.duration) }
         let details = Details(
             title: title, by: by, note: note, duration: info.duration, width: info.width, height: info.height, frameRate: info.frameRate,
-            asksForNotes: asksForNotes, poster: try await Self.poster(film, at: cover ?? 0), captions: captions, renditions: renditions)
+            asksForNotes: asksForNotes, poster: try await Self.poster(film, at: cover ?? 0), captions: captions, renditions: made.renditions,
+            sounds: made.sounds, chapters: await Encoder.chapters(of: film))
         return Prepared(slug: try Engine.ask("slug", ["title": named ? title : ""]), folder: folder, master: master, details: details)
     }
 

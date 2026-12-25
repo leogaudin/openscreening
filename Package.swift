@@ -9,6 +9,6 @@ let package = Package(
         // Made by engine/scripts/build-apple.sh.
         .binaryTarget(name: "OpenScreeningEngine", path: "engine/Build/OpenScreeningEngine.xcframework"),
         .target(name: "ScreeningKit", dependencies: ["OpenScreeningEngine"]),
-        .testTarget(name: "ScreeningKitTests", dependencies: ["ScreeningKit"]),
+        .testTarget(name: "ScreeningKitTests", dependencies: ["ScreeningKit"], exclude: ["tracks.mp4"]),
     ]
 )

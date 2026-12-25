@@ -5,7 +5,11 @@ const text = new TextEncoder();
 const bytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 if (window.self !== window.top || new URLSearchParams(location.search).has("embed")) root.classList.add("embed");
 
-// ---- Secrets. Must match Vault.swift.
+// What this browser remembers. It can refuse, for example in private windows: then things last as long as the page.
+const recall = (name) => { try { return localStorage.getItem("openscreening " + name); } catch { return null; } };
+const remember = (name, value) => { try { value === null ? localStorage.removeItem("openscreening " + name) : localStorage.setItem("openscreening " + name, value); } catch {} };
+
+// ---- Secrets. Must match vault.rs.
 
 const openBox = async (key, box) => new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.slice(0, 12) }, key, box.slice(12)));
 
@@ -29,10 +33,11 @@ async function open(master) {
 
 const blob = (data, type) => URL.createObjectURL(new Blob([data], { type }));
 
-function playlist(details) {
+/** `sound` is the number of the sound to begin with. */
+function playlist(details, sound) {
   const key = blob(details.key, "application/octet-stream");
-  const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"];
-  details.renditions.forEach((r, n) => {
+  const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"], sounds = details.sounds ?? [];
+  const list = (r, n) => {
     const file = new URL(film.files + "/" + r.file, location.href.split(/[?#]/)[0]).href;
     const iv = (piece) => "0x" + n.toString(16).padStart(24, "0") + piece.toString(16).padStart(8, "0");
     const lock = (piece) => `#EXT-X-KEY:METHOD=AES-128,URI="${key}",IV=${iv(piece)}`;
@@ -40,12 +45,16 @@ function playlist(details) {
     const media = ["#EXTM3U", "#EXT-X-VERSION:7", `#EXT-X-TARGETDURATION:${longest}`, "#EXT-X-PLAYLIST-TYPE:VOD", `#EXT-X-MAP:URI="${blob(bytes(r.header), "video/mp4")}"`];
     r.pieces.forEach((p, i) => media.push(lock(i), `#EXTINF:${p.duration.toFixed(5)},`, `#EXT-X-BYTERANGE:${p.length}@${p.offset}`, file));
     media.push("#EXT-X-ENDLIST");
-    lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${r.peak},AVERAGE-BANDWIDTH=${r.average},CODECS="${r.codecs}",RESOLUTION=${r.width}x${r.height}`, blob(media.join("\n"), "application/vnd.apple.mpegurl"));
-  });
+    return blob(media.join("\n"), "application/vnd.apple.mpegurl");
+  };
+  const text = (s) => s.replace(/["\r\n]/g, "'"), most = (what) => Math.max(0, ...sounds.map((s) => s.rendition[what]));
+  sounds.forEach((s, i) => lines.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="${text(s.label)}",LANGUAGE="${text(s.language)}",DEFAULT=${i === sound ? "YES" : "NO"},AUTOSELECT=YES,URI="${list(s.rendition, details.renditions.length + i)}"`));
+  const [codec, group] = sounds.length ? ["," + sounds[0].rendition.codecs, ',AUDIO="sound"'] : ["", ""];
+  details.renditions.forEach((r, n) => lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${r.peak + most("peak")},AVERAGE-BANDWIDTH=${r.average + most("average")},CODECS="${r.codecs}${codec}",RESOLUTION=${r.width}x${r.height}${group}`, list(r, n)));
   return blob(lines.join("\n"), "application/vnd.apple.mpegurl");
 }
 
-// ---- Downloads. Files come in locked chunks, which are opened here. Must match Download in Film.swift.
+// ---- Downloads. Files come in locked chunks, which are opened here. Must match Download in film.rs.
 
 const CHUNK = 4 * 2 ** 20, EXTRA = 28;
 
@@ -117,17 +126,16 @@ const clock = (s) => {
   return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(r).padStart(2, "0");
 };
 
-// 1920 x 800 is a 1080p film. Must match Ladder.size in Encoder.swift.
+// 1920 x 800 is a 1080p film. Must match size in ladder.rs.
 const sizeName = (w, h) => { const size = Math.max(Math.min(w, h), Math.round((Math.max(w, h) * 9) / 16)); return size >= 2160 ? "4K" : size + "p"; };
 
-// ---- Notes. They stay in this browser until the viewer sends them, as text that Notes.swift can read.
+// ---- Notes. They stay in this browser until the viewer sends them, as text that notes.rs can read.
 
 function notes(details, video) {
-  const panel = $("notes"), store = "openscreening notes " + location.pathname;
+  const panel = $("notes"), store = "notes " + location.pathname;
   const exact = (s) => { const t = Math.round(s * 100); return clock(Math.floor(t / 100)) + "." + String(t % 100).padStart(2, "0"); };
-  let list = [], at = 0;
-  // Browsers can refuse storage, for example in private windows: then the notes last as long as the page.
-  try { list = JSON.parse(localStorage.getItem(store)) ?? []; $("name").value = localStorage.getItem("openscreening name") ?? ""; } catch {}
+  let list = JSON.parse(recall(store)) ?? [], at = 0;
+  $("name").value = recall("name") ?? "";
 
   const draw = () => {
     list.sort((a, b) => a.time - b.time);
@@ -145,7 +153,7 @@ function notes(details, video) {
     $("seek").append(...list.map((note) => { const dot = document.createElement("i"); dot.style.left = (100 * note.time) / details.duration + "%"; return dot; }));
     $("send").hidden = !list.length;
     $("sent").textContent = "";
-    try { localStorage.setItem(store, JSON.stringify(list)); } catch {}
+    remember(store, JSON.stringify(list));
   };
   const moment = () => { at = video.currentTime; $("when").textContent = exact(at); };
   const message = () => [`Notes on “${details.title}”`, "", ...list.map((n) => exact(n.time) + "  " + n.text.replace(/\s*\n\s*/g, " ")), ...($("name").value.trim() ? ["— " + $("name").value.trim()] : [])].join("\n");
@@ -159,7 +167,7 @@ function notes(details, video) {
   $("text").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("write").requestSubmit(); } if (e.key === "Escape") toggle(); };
   // Typing while the film runs notes the moment the viewer started to write.
   $("text").oninput = () => { if (!video.paused) { video.pause(); moment(); } };
-  $("name").onchange = () => { try { localStorage.setItem("openscreening name", $("name").value); } catch {} };
+  $("name").onchange = () => remember("name", $("name").value);
   const canShare = !!navigator.share && matchMedia("(pointer: coarse)").matches;
   $("copy").textContent = canShare ? "Send notes" : "Copy notes";
   $("copy").onclick = async () => {
@@ -201,11 +209,16 @@ function show(details) {
   $("page").hidden = false;
   root.classList.add("ready");
 
-  let hls;
-  const source = playlist(details);
+  // Each viewer's own choice, from this film or an earlier one, comes before the film's usual sound.
+  const { captions, sounds = [], chapters = [], duration: total } = details, speaks = (tag) => navigator.languages.some((l) => l.slice(0, 2) === tag.slice(0, 2));
+  const find = (list, language) => list.findIndex((one) => one.language === language);
+  let hls, sound = Math.max(0, find(sounds, recall("sound")));
+  // A long film goes on where it was stopped.
+  const place = "place " + location.pathname, stopped = Number(recall(place)), start = stopped < total * 0.95 ? stopped : 0;
+  const source = playlist(details, sound);
   if (Hls.isSupported()) {
     // iPhones open the video only at the tap. The beginning is loaded before that, so that nobody waits for it then.
-    hls = new Hls({ capLevelToPlayerSize: true, startLevel: -1, abrEwmaDefaultEstimate: 4e6, startFragPrefetch: true });
+    hls = new Hls({ capLevelToPlayerSize: true, startLevel: -1, abrEwmaDefaultEstimate: 4e6, startFragPrefetch: true, startPosition: start || -1, enableCEA708Captions: false });
     hls.on(Hls.Events.ERROR, (_, e) => {
       if (!e.fatal) return;
       if (e.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError();
@@ -220,20 +233,34 @@ function show(details) {
   }
   window.player = { video, hls, details };
 
-  details.captions.forEach((c) => {
+  const tracks = captions.map((c) => {
     const track = Object.assign(document.createElement("track"), { kind: "subtitles", label: c.label, srclang: c.language, src: blob(c.vtt, "text/vtt") });
     video.append(track);
     track.track.mode = "disabled";
     // Clear of the frame's edge and of the controls.
-    track.onload = () => { for (const cue of track.track.cues) if (cue.line === "auto") { cue.snapToLines = false; cue.line = 82; } };
+    track.onload = () => { for (const cue of track.track.cues) if (cue.line === "auto") { cue.snapToLines = false; cue.line = 88 - 6 * cue.text.split("\n").length; } };
+    return track.track;
   });
+  // What was on last, or what helps with a language that this viewer doesn't speak.
+  const foreign = sounds.length && sounds[sound].language !== "und" && !speaks(sounds[sound].language), saved = recall("captions");
+  let shown = saved === null && foreign ? captions.findIndex((c) => speaks(c.language)) : find(captions, saved), last = Math.max(0, shown);
+  const caption = (i) => tracks.forEach((t, n) => (t.mode = n === i ? "showing" : "disabled"));
+  const pickCaptions = (i) => { caption(i); remember("captions", captions[i]?.language ?? "off"); };
+  caption(shown);
+  // Chrome makes a choice of its own when a page brings captions along: this one comes after it.
+  video.addEventListener("loadedmetadata", () => {
+    caption(shown);
+    // iPhones have a menu of their own for this in full screen.
+    video.textTracks.onchange = () => { shown = tracks.findIndex((t) => t.mode === "showing"); if (shown >= 0) last = shown; pressed(); };
+  }, { once: true });
+  const pressed = () => $("captions").setAttribute("aria-pressed", shown >= 0);
+  pressed();
 
-  const total = details.duration;
   const toggle = () => (video.paused ? video.play() : video.pause());
   // The cover stays until there is a picture. Impatient people tap twice, and the second tap must not pause the film.
   $("poster").onclick = () => video.play();
   // On a touch screen a tap on the film only shows the controls.
-  video.onclick = () => { if (!matchMedia("(hover: none)").matches) toggle(); };
+  video.onclick = () => { if (!isDismissing && !matchMedia("(hover: none)").matches) toggle(); };
   $("play").onclick = toggle;
   const state = () => { $("play").innerHTML = video.paused ? $("i-play").innerHTML : $("i-pause").innerHTML; $("play").setAttribute("aria-label", video.paused ? "Play" : "Pause"); wake(); };
   const load = () => root.classList.toggle("loading", $("trouble").hidden && video.readyState < 3 && (!video.paused || video.seeking));
@@ -242,39 +269,85 @@ function show(details) {
   video.onwaiting = video.onseeking = video.onseeked = video.oncanplay = load;
   video.ontimeupdate = () => {
     $("played").style.width = (100 * video.currentTime) / total + "%";
-    $("time").textContent = clock(video.currentTime) + " / " + clock(total);
+    $("now").textContent = clock(video.currentTime);
     $("seek").setAttribute("aria-valuenow", Math.round(video.currentTime));
-    $("seek").setAttribute("aria-valuetext", clock(video.currentTime));
+    $("seek").setAttribute("aria-valuetext", [clock(video.currentTime), chapterAt(video.currentTime)].filter(Boolean).join(", "));
+    if (total > 600 && root.classList.contains("started")) remember(place, video.currentTime > 60 ? Math.floor(video.currentTime) : null);
   };
   video.onprogress = () => { const b = video.buffered; if (b.length) $("loaded").style.width = (100 * b.end(b.length - 1)) / total + "%"; };
-  $("time").textContent = "0:00 / " + clock(total);
+  $("now").textContent = clock(start);
+  $("total").textContent = " / " + clock(total);
   $("seek").setAttribute("aria-valuemax", Math.round(total));
 
-  const seek = (e) => { const r = $("seek").getBoundingClientRect(); video.currentTime = total * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); video.ontimeupdate(); };
-  $("seek").onpointerdown = (e) => { $("seek").setPointerCapture(e.pointerId); seek(e); $("seek").onpointermove = seek; };
-  $("seek").onpointerup = $("seek").onpointercancel = () => { $("seek").onpointermove = null; };
+  const chapterAt = (time) => chapters.findLast((c) => c.time <= time)?.title;
+  chapters.forEach((c) => { if (!c.time) return; const mark = document.createElement("b"); mark.style.left = (100 * c.time) / total + "%"; $("seek").append(mark); });
+  // Says where a click would go, and on a touch screen where the finger is.
+  let isSeeking = false;
+  const under = (e) => { const r = $("seek").getBoundingClientRect(); return total * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
+  const point = (e) => {
+    const time = under(e), tip = $("tip"), seek = $("seek");
+    tip.textContent = [chapterAt(time), clock(time)].filter(Boolean).join("  ");
+    tip.hidden = false;
+    // The tip stays above the bar.
+    const half = tip.offsetWidth / 2, x = (time / total) * seek.offsetWidth;
+    tip.style.left = Math.max(half - seek.offsetLeft, Math.min($("bar").clientWidth - seek.offsetLeft - half, x)) + "px";
+    if (isSeeking) { video.currentTime = time; video.ontimeupdate(); }
+  };
+  const release = () => { isSeeking = false; $("tip").hidden = true; };
+  $("seek").onpointerdown = (e) => { $("seek").setPointerCapture(e.pointerId); isSeeking = true; point(e); };
+  $("seek").onpointermove = point;
+  $("seek").onpointerup = (e) => { isSeeking = false; if (e.pointerType !== "mouse") release(); };
+  $("seek").onpointercancel = release;
+  $("seek").onpointerleave = () => { if (!isSeeking) release(); };
 
   $("sound").onclick = () => { video.muted = !video.muted; };
   video.onvolumechange = () => { $("sound").innerHTML = $(video.muted || !video.volume ? "i-mute" : "i-sound").innerHTML; $("sound").setAttribute("aria-label", video.muted ? "Turn sound on" : "Turn sound off"); };
-  const captions = () => {
-    const tracks = [...video.textTracks], now = tracks.findIndex((t) => t.mode === "showing");
-    tracks.forEach((t, i) => (t.mode = i === now + 1 ? "showing" : "disabled"));
-    $("captions").setAttribute("aria-pressed", now + 1 < tracks.length);
-  };
-  $("captions").hidden = !details.captions.length;
-  $("captions").onclick = captions;
-  $("quality").onclick = () => {
-    const menu = $("menu");
-    if (!menu.hidden) return (menu.hidden = true);
-    const items = [[-1, "Auto"], ...hls.levels.map((l, i) => [i, sizeName(l.width, l.height)]).reverse()];
-    menu.replaceChildren(...items.map(([i, name]) => {
-      const b = Object.assign(document.createElement("button"), { textContent: name, role: "menuitemradio" });
-      b.setAttribute("aria-checked", hls.autoLevelEnabled ? i === -1 : i === hls.loadLevel);
-      b.onclick = () => { hls.nextLevel = i; hls.config.capLevelToPlayerSize = i === -1; menu.hidden = true; };
-      return b;
+
+  // Menus: lists of choices, side by side. Each has a name, its choices as [value, name], the current value, and what to do.
+  const menu = $("menu");
+  let opener = null, isDismissing = false;
+  const close = () => { menu.hidden = true; opener?.setAttribute("aria-expanded", false); opener = null; };
+  const choose = (button, ...lists) => {
+    const wasOpen = opener === button;
+    close();
+    if (wasOpen) return;
+    menu.replaceChildren(...lists.filter(([, items]) => items.length > 1).map(([name, items, now, pick]) => {
+      const list = document.createElement("div"), head = document.createElement("small");
+      list.role = "group";
+      list.ariaLabel = head.textContent = name;
+      list.append(head, ...items.map(([value, label]) => {
+        const b = Object.assign(document.createElement("button"), { textContent: label, onclick: () => { pick(value); close(); button.focus(); } });
+        b.role = "menuitemradio";
+        b.ariaChecked = value === now;
+        return b;
+      }));
+      return list;
     }));
+    opener = button;
+    button.setAttribute("aria-expanded", true);
     menu.hidden = false;
+    menu.querySelectorAll("[aria-checked=true]").forEach((b) => b.scrollIntoView({ block: "nearest" }));
+    menu.querySelector("[aria-checked=true]")?.focus();
   };
+  // A click beside an open menu only closes it.
+  stage.addEventListener("pointerdown", (e) => { isDismissing = !!opener && !menu.contains(e.target) && !opener.contains(e.target); if (isDismissing) close(); }, true);
+
+  const toggleCaptions = () => { if (captions.length) pickCaptions(shown < 0 ? last : -1); };
+  $("captions").hidden = !captions.length && sounds.length < 2;
+  if (!captions.length) $("captions").ariaLabel = "Sound";
+  $("captions").onclick = () => {
+    if (sounds.length < 2 && captions.length < 2) return toggleCaptions();
+    choose($("captions"),
+      ["Sound", sounds.map((s, i) => [i, s.label]), sound, (i) => { hls.audioTrack = sound = i; remember("sound", sounds[i].language); }],
+      ["Captions", captions.length ? [[-1, "Off"], ...captions.map((c, i) => [i, c.label])] : [], shown, pickCaptions]);
+  };
+  const speed = (rate) => { video.playbackRate = rate; };
+  $("settings").onclick = () => choose($("settings"),
+    ["Chapters", chapters.map((c) => [c.time, c.title]), chapters.findLast((c) => c.time <= video.currentTime)?.time, (time) => { video.currentTime = time; }],
+    ["Quality", [[-1, "Auto"], ...hls.levels.map((l, i) => [i, sizeName(l.width, l.height)]).reverse()], hls.autoLevelEnabled ? -1 : hls.loadLevel, (i) => { hls.nextLevel = i; hls.config.capLevelToPlayerSize = i === -1; }],
+    ["Speed", [0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => [rate, rate === 1 ? "Normal" : rate + " ×"]), video.playbackRate, speed]);
+  $("window").hidden = !document.pictureInPictureEnabled;
+  $("window").onclick = () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => {});
   const full = () => {
     if (document.fullscreenElement) return document.exitFullscreen();
     // iPhones can only make the video itself full screen.
@@ -289,16 +362,22 @@ function show(details) {
   function wake() {
     root.classList.remove("idle");
     clearTimeout(timer);
-    if (!video.paused) timer = setTimeout(() => { if ($("menu").hidden) root.classList.add("idle"); }, 2500);
+    if (!video.paused) timer = setTimeout(() => { if (!opener) root.classList.add("idle"); }, 2500);
   }
   stage.onpointermove = stage.onpointerdown = wake;
   document.onkeydown = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
-    const onButton = e.target.tagName === "BUTTON";
+    const onButton = e.target.tagName === "BUTTON", jump = (seconds) => () => { video.currentTime += seconds; }, picture = 1 / details.frameRate;
+    const louder = (by) => () => { video.muted = false; video.volume = Math.min(1, Math.max(0, video.volume + by)); };
+    const move = (by) => () => { const all = [...menu.querySelectorAll("button")]; all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus(); };
     const act = {
-      " ": () => !onButton && toggle(), k: toggle, f: full, m: $("sound").onclick, c: captions, n: noting,
-      ArrowLeft: () => (video.currentTime -= 5), ArrowRight: () => (video.currentTime += 5), j: () => (video.currentTime -= 10), l: () => (video.currentTime += 10),
-      Escape: () => ($("menu").hidden = true),
+      " ": () => !onButton && toggle(), k: toggle, f: full, m: $("sound").onclick, c: toggleCaptions, n: noting,
+      ArrowLeft: jump(-5), ArrowRight: jump(5), j: jump(-10), l: jump(10), Home: () => { video.currentTime = 0; }, End: () => { video.currentTime = total; },
+      // One picture back or on, while the film stands still.
+      ",": () => video.paused && jump(-picture)(), ".": () => video.paused && jump(picture)(),
+      "<": () => speed(Math.max(0.5, video.playbackRate - 0.25)), ">": () => speed(Math.min(2, video.playbackRate + 0.25)),
+      ArrowUp: opener ? move(-1) : louder(0.1), ArrowDown: opener ? move(1) : louder(-0.1),
+      Escape: () => { const button = opener; close(); button?.focus(); },
     }[e.key];
     if (!act || (e.key === " " && onButton)) return;
     e.preventDefault();

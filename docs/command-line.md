@@ -36,7 +36,9 @@ screening allow "film" --open
 screening remove "film"
 ```
 
-`serve` notices new films by itself. `screening --help` shows the rest: captions, files to download, notes from viewers.
+`serve` notices new films by itself. Every language, caption track and chapter in the file comes along, also from MKV files.
+Captions that are pictures, as on discs, stay out. `screening --help` shows the rest: captions from other files, files to
+download, notes from viewers.
 
 With `--storage`, the film goes to [your own storage](storage.md) instead, and `serve` isn't needed. Set `S3_ENDPOINT`,
 `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` and `PUBLIC_URL` first, then try them with `screening check`.

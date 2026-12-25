@@ -1,21 +1,23 @@
 //! The little that has to be known about MP4 files.
 
 /// Names the codecs for the player. The profile and level sit in the three bytes after the version byte of the `avcC` box.
-pub fn codecs(header: &[u8], audio: bool) -> String {
+pub fn codecs(header: &[u8], video: bool, audio: bool) -> String {
     let at = header.windows(4).position(|w| w == b"avcC").and_then(|i| header.get(i + 5..i + 8));
-    let name = at.map_or("avc1.640028".to_owned(), |b| format!("avc1.{:02x}{:02x}{:02x}", b[0], b[1], b[2]));
-    if audio { name + ",mp4a.40.2" } else { name }
+    let picture = at.map_or("avc1.640028".to_owned(), |b| format!("avc1.{:02x}{:02x}{:02x}", b[0], b[1], b[2]));
+    let names = [video.then_some(picture), audio.then(|| "mp4a.40.2".to_owned())];
+    names.into_iter().flatten().collect::<Vec<_>>().join(",")
 }
 
 /// Cuts a stream of fragments, as ffmpeg writes it, into the file's header and pieces of a few seconds.
-/// Every fragment has to start with a key frame, and to hold picture and sound.
+/// Every fragment has to start with a key frame, and to hold everything that the file has: picture and sound, or one of them.
 /// The first four pieces are half as long: a player shows nothing before it has a whole one, and then needs a reserve soon.
 pub struct Cutter {
     length: f64,
     count: u32,
     rest: Vec<u8>,
     pub header: Vec<u8>,
-    video: Option<Track>,
+    /// The picture, or else the sound: its length counts.
+    main: Option<Track>,
     piece: Vec<u8>,
     seconds: f64,
 }
@@ -30,7 +32,7 @@ struct Track {
 
 impl Cutter {
     pub fn new(length: f64) -> Self {
-        Self { length, count: 0, rest: vec![], header: vec![], video: None, piece: vec![], seconds: 0. }
+        Self { length, count: 0, rest: vec![], header: vec![], main: None, piece: vec![], seconds: 0. }
     }
 
     /// Takes the next bytes, and gives the pieces that are complete, with their length in seconds.
@@ -42,7 +44,7 @@ impl Cutter {
             match kind {
                 b"ftyp" | b"moov" => {
                     self.header.extend_from_slice(whole);
-                    self.video = self.video.or_else(|| video(whole));
+                    self.main = self.main.or_else(|| track(whole, b"vide").or_else(|| track(whole, b"soun")));
                 }
                 b"moof" => {
                     let length = if self.count < 4 { self.length / 2. } else { self.length };
@@ -50,7 +52,7 @@ impl Cutter {
                         self.count += 1;
                         done.push((std::mem::take(&mut self.piece), std::mem::take(&mut self.seconds)));
                     }
-                    self.seconds += self.video.map_or(0., |track| seconds(whole, track));
+                    self.seconds += self.main.map_or(0., |track| seconds(whole, track));
                     self.piece.extend_from_slice(whole);
                 }
                 b"mdat" => self.piece.extend_from_slice(whole),
@@ -94,11 +96,11 @@ fn number(data: &[u8], at: usize) -> Option<u32> {
     data.get(at..at + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()))
 }
 
-fn video(moov: &[u8]) -> Option<Track> {
+fn track(moov: &[u8], kind: &[u8]) -> Option<Track> {
     let moov = &moov[8..];
     let id_and_scale = inside(moov, b"trak").find_map(|trak| {
         let mdia = inside(trak, b"mdia").next()?;
-        (inside(mdia, b"hdlr").next()?.get(8..12)? == b"vide").then_some(())?;
+        (inside(mdia, b"hdlr").next()?.get(8..12)? == kind).then_some(())?;
         let (tkhd, mdhd) = (inside(trak, b"tkhd").next()?, inside(mdia, b"mdhd").next()?);
         // Version 1 has longer dates in front.
         let long = |b: &[u8]| if b[0] == 1 { 8 } else { 0 };
@@ -109,7 +111,7 @@ fn video(moov: &[u8]) -> Option<Track> {
     Some(Track { id: id_and_scale.0, scale: id_and_scale.1.max(1), frame })
 }
 
-/// How long the picture of a fragment lasts.
+/// How long the track lasts in a fragment.
 fn seconds(moof: &[u8], track: Track) -> f64 {
     let mut total = 0;
     for traf in inside(&moof[8..], b"traf") {

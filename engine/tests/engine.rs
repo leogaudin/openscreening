@@ -5,6 +5,7 @@ use openscreening::library::{Film, Kind, Library, Place, Plan, Secrets};
 use openscreening::mp4::Cutter;
 use openscreening::notes::{self, Note};
 use openscreening::storage::{Step, Storage, listing, tag, trouble};
+use openscreening::tracks::{Chapter, Cue, Track, captions, chapters, mixes, web_vtt as web_vtt_of};
 use openscreening::vault::{Lock, Vault};
 use openscreening::{Error, Result, base64_url, from_base64_url, relay, system, version};
 use std::collections::{BTreeMap, HashMap};
@@ -195,8 +196,10 @@ fn film(folder: &Folder) -> Prepared {
         frame_rate: 25.,
         asks_for_notes: true,
         poster: vec![1],
-        captions: vec![Captions::new("film.fr.srt", "1\n00:00:01,500 --> 00:00:02,000\nsecret words").unwrap()],
+        captions: vec![Captions::new("film.fr.srt", b"1\n00:00:01,500 --> 00:00:02,000\nsecret words").unwrap()],
         renditions: vec![Rendition::new("1080.bin".into(), 1920, 1080, b"....avcC\x01\x64\x00\x28".to_vec(), true, pieces)],
+        sounds: vec![],
+        chapters: vec![],
         downloads: vec![],
     };
     std::fs::write(folder.0.join("1080.bin"), system::random::<1000>()).unwrap();
@@ -543,9 +546,63 @@ fn srt_becomes_web_vtt() {
         ("a.pt-BR.vtt", "pt-BR", "Portuguese (BR)"),
         ("de.srt", "en", "English"),
     ] {
-        let captions = Captions::new(name, "WEBVTT").unwrap();
+        let captions = Captions::new(name, b"WEBVTT").unwrap();
         assert_eq!((captions.language.as_str(), captions.label.as_str()), (language, label), "{name}");
     }
+}
+
+#[test]
+fn old_subtitle_files_keep_their_letters() {
+    let wide = |text: &str| [vec![0xFF, 0xFE], text.encode_utf16().flat_map(u16::to_le_bytes).collect()].concat();
+    let line = "1\n00:00:01,000 --> 00:00:02,000\nDéjà vu… œuf";
+    for file in [line.as_bytes().to_vec(), wide(line), b"1\n00:00:01,000 --> 00:00:02,000\n{\\an8}D\xe9j\xe0 vu\x85 \x9cuf".to_vec()] {
+        assert!(Captions::new("a.srt", &file).unwrap().vtt.ends_with("\nDéjà vu… œuf"));
+    }
+}
+
+// ---- Languages and chapters
+
+fn track(language: &str, title: &str, is_on: bool) -> Track {
+    Track { language: language.into(), title: title.into(), is_on, ..Default::default() }
+}
+
+#[test]
+fn languages_are_a_choice_and_microphones_belong_together() {
+    let made = |tracks: &[Track]| mixes(tracks).into_iter().map(|m| (m.label, m.language, m.tracks)).collect::<Vec<_>>();
+    let is = |label: &str, language: &str, tracks: &[usize]| (label.to_owned(), language.to_owned(), tracks.to_vec());
+    assert_eq!(made(&[]), []);
+    assert_eq!(made(&[track("und", "", true)]), [is("Sound 1", "und", &[0])]);
+    // A camera.
+    assert_eq!(made(&[track("eng", "", true), track("eng", "", true)]), [is("English", "en", &[0, 1])]);
+    // The one that is on comes first.
+    let film = [track("ger", "", false), track("fre", "VFF", true), track("fre", "VFF", false)];
+    assert_eq!(made(&film), [is("French (VFF)", "fr", &[1]), is("German", "de", &[0]), is("French (VFF) 2", "fr", &[2])]);
+    // Some programs switch every track on.
+    let film = [track("eng", "English 5.1", true), track("spa", "", true)];
+    assert_eq!(made(&film), [is("English 5.1", "en", &[0]), is("Spanish", "es", &[1])]);
+    let film = [track("eng", "", true), track("eng", "Director's\ncommentary", true)];
+    assert_eq!(made(&film), [is("English", "en", &[0]), is("English (Director's commentary)", "en", &[1])]);
+}
+
+#[test]
+fn captions_from_inside_a_film_have_names_of_their_own() {
+    let mut labels = vec!["French".to_owned()];
+    let mut name = |track: Track| captions(&track, String::new(), &mut labels).label;
+    assert_eq!(name(track("fra", "", true)), "French 2");
+    assert_eq!(name(Track { is_forced: true, ..track("fra", "", false) }), "French (forced)");
+    assert_eq!(name(Track { is_for_deaf: true, ..track("pt-BR", "", false) }), "Portuguese (BR) (SDH)");
+    assert_eq!(name(track("", "", false)), "Captions 5");
+    let cue = |start, end, text: &str| Cue { start, end, text: text.into() };
+    let vtt = web_vtt_of(&[cue(1.5, 3661.25, "a < b\n\n--> c"), cue(5., 6., " \n"), cue(7., 7., "x")]);
+    assert_eq!(vtt, "WEBVTT\n\n00:00:01.500 --> 01:01:01.250\na &lt; b\n--&gt; c\n");
+}
+
+#[test]
+fn chapters_are_in_order_and_have_names() {
+    let chapter = |time, title: &str| Chapter { time, title: title.into() };
+    let found = vec![chapter(60., " The\n end "), chapter(0., ""), chapter(60.2, "again"), chapter(99.8, "after the film")];
+    assert_eq!(chapters(found, 100.), [chapter(0., "Chapter 1"), chapter(60., "The end")]);
+    assert_eq!(chapters(vec![chapter(0., "all")], 100.), []);
 }
 
 fn plain(notes: &[Note]) -> Vec<String> {

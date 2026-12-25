@@ -22,7 +22,9 @@ plays it in any current browser.
 - **Private, or public.** Only people with the link can watch, only people with a password, or anyone. The film is
   encrypted before it leaves the Mac.
 - **Sharp.** Up to 4K, with the quality following the viewer's connection. Wide screen, vertical and HDR films work.
-- **Clean.** Your film, your title, captions, and nothing else. No logo, no suggestions, no tracking.
+- **Every language.** Sound, captions and chapters inside the film come along, and viewers choose. Add captions from SRT or
+  VTT files.
+- **Clean.** Your film, your title, and nothing else. No logo, no suggestions, no tracking.
 - **Files to download.** Offer the film in full quality, or any other file, on the same page.
 - **Notes from viewers.** Send a cut and ask for notes. Viewers write about any moment and send you the text; paste it in
   the app to get markers for DaVinci Resolve or a spreadsheet.

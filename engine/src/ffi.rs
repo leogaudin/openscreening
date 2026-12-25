@@ -8,6 +8,7 @@ use crate::library::{Film, Library, Plan, Secrets};
 use crate::notes::{self, Note};
 use crate::relay::{self, Question};
 use crate::storage::{self, Storage};
+use crate::tracks::{self, Chapter, Cue, Track};
 use crate::vault::Vault;
 use crate::{Error, Result, bytes, system, version};
 use serde::{Deserialize, Serialize};
@@ -56,9 +57,21 @@ enum Call {
     Slug {
         title: String,
     },
+    /// With the file next to it.
     Captions {
         name: String,
-        text: String,
+    },
+    /// Which sounds viewers can choose.
+    Mixes {
+        tracks: Vec<Track>,
+    },
+    /// Captions from inside a film.
+    Subtitles {
+        tracks: Vec<Subtitles>,
+    },
+    Chapters {
+        chapters: Vec<Chapter>,
+        duration: f64,
     },
     Upload {
         film: Parts,
@@ -198,6 +211,12 @@ enum Call {
     },
 }
 
+#[derive(Deserialize)]
+struct Subtitles {
+    track: Track,
+    cues: Vec<Cue>,
+}
+
 /// A film that has been converted.
 #[derive(Deserialize)]
 struct Parts {
@@ -243,7 +262,13 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         Call::CoverTimes { duration } => json(film::cover_times(duration)),
         Call::Appeal => json(film::appeal(blob)),
         Call::Slug { title } => json(film::slug(&title)),
-        Call::Captions { name, text } => json(Captions::new(&name, &text)?),
+        Call::Captions { name } => json(Captions::new(&name, blob)?),
+        Call::Mixes { tracks } => json(tracks::mixes(&tracks)),
+        Call::Subtitles { tracks } => {
+            let (mut labels, some) = (vec![], tracks.iter().filter(|t| !t.cues.is_empty()));
+            json(some.map(|t| tracks::captions(&t.track, tracks::web_vtt(&t.cues), &mut labels)).collect::<Vec<_>>())
+        }
+        Call::Chapters { chapters, duration } => json(tracks::chapters(chapters, duration)),
         Call::Upload { film, access, address } => {
             let film = Prepared::try_from(film)?;
             json(film.upload(&film::Door::new(&access, &film.vault)?, &address)?)

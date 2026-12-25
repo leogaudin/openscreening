@@ -144,18 +144,43 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         }
     }
 
-    /// A film in two languages has a track for each, and only one of them is on.
-    @Test func onlyTheChosenLanguageIsHeard() async throws {
+    /// A film in two languages has a track for each, and only one of them is on. A camera has them all on.
+    @Test func languagesAreAChoice() async throws {
         let source = try await clip(seconds: 2), film = AVMutableMovie(url: source, options: nil), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
         let first = try #require(try await film.loadTracks(withMediaType: .audio).first), second = try #require(film.addMutableTrack(withMediaType: .audio, copySettingsFrom: first))
         try second.insertTimeRange(CMTimeRange(start: .zero, duration: film.duration), of: first, at: .zero, copySampleData: false)
-        #expect(try await Encoder.heard(in: film).count == 2)
-        second.isEnabled = false
-        #expect(try await Encoder.heard(in: film).map(\.trackID) == [first.trackID])
+        #expect(try await Encoder.sounds(in: film).map(\.tracks) == [[0, 1]])
         first.isEnabled = false
-        #expect(try await Encoder.heard(in: film).count == 1)
+        #expect(try await Encoder.sounds(in: film).map(\.tracks) == [[1], [0]])
+        second.languageCode = "fra"
+        #expect(try await Encoder.sounds(in: film).map(\.label) == ["French", "Sound 1"])
+        try film.writeHeader(to: source, fileType: .mov, options: .addMovieHeaderToDestination)
+
+        // Every sound has a file of its own, as long as the film, and the video has none.
+        let ready = try await Studio().prepare(source, title: "Two languages", into: folder), opener = Opener(master: ready.master)
+        #expect(ready.details.renditions.allSatisfy { !$0.codecs.contains("mp4a") } && ready.details.sounds.map(\.language) == ["fr", "und"])
+        for (n, sound) in ready.details.sounds.enumerated() {
+            let r = sound.rendition, stored = try Data(contentsOf: folder.appending(path: r.file)), back = folder.appending(path: "back-\(n).mp4")
+            #expect(r.codecs == "mp4a.40.2" && r.width == 0)
+            var file = r.header
+            for (i, p) in r.pieces.enumerated() { file += opener.piece(stored[p.offset..<(p.offset + p.length)], rendition: ready.details.renditions.count + n, piece: i) }
+            try file.write(to: back)
+            let asset = AVURLAsset(url: back)
+            let (tracks, length) = (try await asset.loadTracks(withMediaType: .audio), try await asset.load(.duration).seconds)
+            #expect(tracks.count == 1 && abs(length - 2) < 0.1)
+        }
+    }
+
+    /// tracks.mp4 has two languages, captions in both and two chapters, as ffmpeg writes them.
+    @Test func captionsAndChaptersComeAlong() async throws {
+        let film = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "tracks.mp4")
+        #expect(try await Encoder.sounds(of: film).map(\.label) == ["French", "English"])
+        let captions = await Encoder.captions(of: film)
+        #expect(captions.map(\.label) == ["French", "English"] && captions.map(\.language) == ["fr", "en"])
+        #expect(captions.first?.vtt == "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nBonjour &amp; voilà\n\n00:00:05.000 --> 00:00:06.500\nSur deux\nlignes\n")
+        #expect(await Encoder.chapters(of: film) == [Chapter(time: 0, title: "The beginning"), Chapter(time: 4, title: "The end")])
     }
 
     @Test func aSilentFilmWorks() async throws {

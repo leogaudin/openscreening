@@ -183,7 +183,7 @@ impl Library {
         let (door, shelf) = (Door::new(access, &ready.vault)?, self.shelf(&ready.slug));
         fs::create_dir_all(&shelf)?;
         self.write_page(ready, &door)?;
-        for r in &ready.details.renditions {
+        for r in ready.details.files() {
             let (from, to) = (ready.folder.join(&r.file), shelf.join(&r.file));
             // Moving only works on the same disk.
             fs::rename(&from, &to).or_else(|_| fs::copy(&from, &to).and_then(|_| fs::remove_file(&from)))?;

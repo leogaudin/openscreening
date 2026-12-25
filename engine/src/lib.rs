@@ -13,6 +13,7 @@ pub mod notes;
 pub mod relay;
 pub mod storage;
 pub mod system;
+pub mod tracks;
 pub mod vault;
 pub mod version;
 

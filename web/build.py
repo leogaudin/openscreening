@@ -5,7 +5,7 @@ import re
 
 web = Path(__file__).parent
 page = (web / "player.html").read_text()
-hls = re.sub(r"\n?//# sourceMappingURL=.*", "", (web / "vendor/hls.light.min.js").read_text())
+hls = re.sub(r"\n?//# sourceMappingURL=.*", "", (web / "vendor/hls.min.js").read_text())
 for mark, text in {"/*CSS*/": (web / "player.css").read_text(), "/*HLS*/": hls, "/*JS*/": (web / "player.js").read_text()}.items():
     assert page.count(mark) == 1 and "</script" not in text.lower(), mark
     page = page.replace(mark, text)
