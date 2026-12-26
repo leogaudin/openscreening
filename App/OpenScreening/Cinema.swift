@@ -142,6 +142,8 @@ final class Cinema {
     var relayState = Relay.State.connecting
     var showing: [Task<Void, Never>] = []
     var watched: [String: Date] = [:]
+    /// The name of a film that is being opened. A big MKV takes a while.
+    var opening: String?
 
     enum Sheet: String, Identifiable {
         case storage, credit, relay, account
@@ -176,7 +178,9 @@ final class Cinema {
     // MARK: A new film
 
     func open(_ url: URL) async {
-        guard !isWorking else { return }
+        guard !isWorking, opening == nil else { return }
+        opening = url.deletingPathExtension().lastPathComponent
+        defer { opening = nil }
         _ = url.startAccessingSecurityScopedResource()
         do {
             let original = try await Original(url, helper: Self.workFolder())

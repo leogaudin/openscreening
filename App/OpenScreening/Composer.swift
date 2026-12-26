@@ -55,7 +55,10 @@ struct Composer: View {
                             if current.original.sounds.count > 1 {
                                 tracks("Sound", current.original.sounds.map(\.label)) { cinema.draft?.original.sounds.remove(at: $0) }
                             }
-                            if !current.original.missing.isEmpty {
+                            if !current.original.missing.isEmpty, current.original.sounds.isEmpty {
+                                Text("This film will be silent. Its sound is in \(current.original.missing.formatted()), which macOS can't read.")
+                                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.bad)
+                            } else if !current.original.missing.isEmpty {
                                 Text("This film also has sound in \(current.original.missing.formatted()), which macOS can't read. It stays out.")
                                     .font(.system(size: 12)).foregroundStyle(Palette.quiet)
                             }

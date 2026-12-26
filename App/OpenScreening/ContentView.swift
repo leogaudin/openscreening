@@ -20,6 +20,7 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .bottom) { if let name = cinema.opening { Opening(name: name) } }
         }
         .background(Palette.wall)
         .background(WindowSetup())
@@ -48,6 +49,24 @@ struct ContentView: View {
         #if DEBUG
         .task { await Debug.run(cinema) }
         #endif
+    }
+}
+
+/// Says that a film is being read. Most films are open before it shows.
+struct Opening: View {
+    let name: String
+    @State private var isShown = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text("Opening \(name)").font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 18).frame(height: 42).frame(maxWidth: 460).fixedSize(horizontal: true, vertical: false)
+        .background(Palette.panel, in: .capsule).overlay(Capsule().stroke(Palette.hairline))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
+        .padding(.bottom, 26).opacity(isShown ? 1 : 0)
+        .task { try? await Task.sleep(for: .milliseconds(500)); withAnimation(.smooth) { isShown = true } }
     }
 }
 
