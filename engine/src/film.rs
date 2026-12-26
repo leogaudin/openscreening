@@ -7,8 +7,9 @@ use crate::tracks::Chapter;
 use crate::vault::{Lock, Vault};
 use crate::{Error, Result, bytes};
 use serde::{Deserialize, Serialize};
+use std::fs::File;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Who can watch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,7 +94,7 @@ impl Rendition {
     }
 }
 
-/// A file that viewers can save. It is locked in chunks, so that the browser can open it piece by piece.
+/// A file that viewers can save, or captions. It is locked in chunks, so that the browser can open it piece by piece.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Download {
     /// Also the file's name next to the video.
@@ -141,9 +142,24 @@ pub struct Details {
 }
 
 impl Details {
-    /// Every file with video or sound.
-    pub fn files(&self) -> impl Iterator<Item = &Rendition> {
-        self.renditions.iter().chain(self.sounds.iter().map(|s| &s.rendition))
+    /// Every file with video, sound or captions, and its size.
+    pub fn files(&self) -> impl Iterator<Item = (&str, u64)> {
+        let films = self.renditions.iter().chain(self.sounds.iter().map(|s| &s.rendition));
+        let captions = self.captions.iter().filter_map(|c| c.file.as_ref());
+        films.map(|r| (r.file.as_str(), r.bytes())).chain(captions.map(|c| (c.id.as_str(), Download::sealed_size(c.size))))
+    }
+
+    /// Moves the captions into locked files in `folder`.
+    pub fn lock_captions(&mut self, vault: &Vault, folder: &Path) -> Result<()> {
+        for (i, captions) in self.captions.iter_mut().enumerate().filter(|(_, c)| c.file.is_none()) {
+            let (text, id) = (std::mem::take(&mut captions.vtt), format!("captions-{}.bin", i + 1));
+            let mut file = File::create(folder.join(&id))?;
+            for (chunk, index) in text.as_bytes().chunks(Download::CHUNK as usize).zip(0..) {
+                file.write_all(&vault.seal_chunk(chunk, &id, index)?)?;
+            }
+            captions.file = Some(Download { id, name: String::new(), size: text.len() as u64 });
+        }
+        Ok(())
     }
 }
 
@@ -185,7 +201,7 @@ pub const COVER: &str = "cover.jpg";
 
 impl Prepared {
     pub fn bytes(&self) -> u64 {
-        self.details.files().map(Rendition::bytes).sum()
+        self.details.files().map(|(_, size)| size).sum()
     }
 
     /// The film's part of the page, as JSON.
@@ -244,7 +260,7 @@ impl Prepared {
         let files = self
             .details
             .files()
-            .map(|r| Step::put_file(format!("{}.files/{}", self.slug, r.file), self.folder.join(&r.file), r.bytes(), false));
+            .map(|(file, size)| Step::put_file(format!("{}.files/{file}", self.slug), self.folder.join(file), size, false));
         Ok(files.chain(self.publish(door, address)?).collect())
     }
 }

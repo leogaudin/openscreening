@@ -1,3 +1,4 @@
+use crate::film::Download;
 use crate::tracks::language;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -6,7 +7,12 @@ use serde::{Deserialize, Serialize};
 pub struct Captions {
     pub label: String,
     pub language: String,
+    /// The text, until it is locked into a file of its own. Films from before 26 December 2026 have it here.
+    #[serde(default)]
     pub vtt: String,
+    /// A film can have forty of them. So viewers get the one they choose, and only then.
+    #[serde(default)]
+    pub file: Option<Download>,
 }
 
 impl Captions {
@@ -14,7 +20,7 @@ impl Captions {
     pub fn new(file_name: &str, file: &[u8]) -> Result<Self> {
         let code = file_name.rsplit('.').nth(1).filter(|_| file_name.matches('.').count() > 1).unwrap_or("");
         let (language, label) = language(code).unwrap_or(("en".into(), "English".into()));
-        Ok(Self { label, language, vtt: web_vtt(&text(file))? })
+        Ok(Self { label, language, vtt: web_vtt(&text(file))?, file: None })
     }
 }
 

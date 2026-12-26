@@ -241,7 +241,7 @@ function playlist(details, sound) {
   return blob(lines.join("\n"), "application/vnd.apple.mpegurl");
 }
 
-// ---- Downloads. Files come in locked chunks, which are opened here. Must match Download in film.rs.
+// ---- Downloads and captions. Files come in locked chunks, which are opened here. Must match Download in film.rs.
 
 const CHUNK = 4 * 2 ** 20, EXTRA = 28;
 
@@ -258,6 +258,13 @@ async function fetchChunk(details, file, i) {
       await new Promise((r) => setTimeout(r, wait * 1000));
     }
   }
+}
+
+/** A small file, whole. */
+async function fetchFile(details, file) {
+  const chunks = [];
+  while (chunks.length * CHUNK < file.size) chunks.push(await fetchChunk(details, file, chunks.length));
+  return new Blob(chunks);
 }
 
 async function save(details, file, report) {
@@ -421,24 +428,32 @@ function show(details) {
   window.player = { video, hls, details };
 
   const tracks = captions.map((c) => {
-    const track = Object.assign(document.createElement("track"), { kind: "subtitles", label: c.label, srclang: c.language, src: blob(c.vtt, "text/vtt") });
+    const track = Object.assign(document.createElement("track"), { kind: "subtitles", label: c.label, srclang: c.language });
     video.append(track);
     track.track.mode = "disabled";
     // Clear of the frame's edge and of the controls.
     track.onload = () => { for (const cue of track.track.cues) if (cue.line === "auto") { cue.snapToLines = false; cue.line = 88 - 6 * cue.text.split("\n").length; } };
+    // Captions come when somebody wants them. Until December 2026 they were part of the details.
+    let isComing = false;
+    track.track.fill = async () => {
+      if (track.src || isComing) return;
+      isComing = true;
+      try { track.src = blob(c.file ? await fetchFile(details, c.file) : c.vtt, "text/vtt"); } catch {}
+      isComing = false;
+    };
     return track.track;
   });
   // What was on last, or what helps with a language that this viewer doesn't speak.
   const foreign = sounds.length && sounds[sound].language !== "und" && !speaks(sounds[sound].language), saved = recall("captions");
   let shown = saved === null && foreign ? captions.findIndex((c) => speaks(c.language)) : find(captions, saved), last = Math.max(0, shown);
-  const caption = (i) => tracks.forEach((t, n) => (t.mode = n === i ? "showing" : "disabled"));
+  const caption = (i) => { tracks.forEach((t, n) => (t.mode = n === i ? "showing" : "disabled")); tracks[i]?.fill(); };
   const pickCaptions = (i) => { caption(i); remember("captions", captions[i]?.language ?? "off"); };
   caption(shown);
   // Chrome makes a choice of its own when a page brings captions along: this one comes after it.
   video.addEventListener("loadedmetadata", () => {
     caption(shown);
     // iPhones have a menu of their own for this in full screen.
-    video.textTracks.onchange = () => { shown = tracks.findIndex((t) => t.mode === "showing"); if (shown >= 0) last = shown; pressed(); };
+    video.textTracks.onchange = () => { shown = tracks.findIndex((t) => t.mode === "showing"); if (shown >= 0) last = shown; tracks[shown]?.fill(); pressed(); };
   }, { once: true });
   const pressed = () => $("captions").setAttribute("aria-pressed", shown >= 0);
   pressed();

@@ -59,8 +59,9 @@ pub fn prepare(film: &Path, wishes: Wishes, folder: &Path, progress: impl Fn(f64
     let inside = source.subtitles.iter().zip(subtitles).filter(|(_, vtt)| vtt.contains("-->"));
     captions.extend(inside.map(|((_, track), vtt)| tracks::captions(track, vtt, &mut labels)));
     let (chapters, downloads) = (source.chapters, vec![]);
-    let details =
+    let mut details =
         Details { title, by, note, duration, width, height, frame_rate, asks_for_notes, poster, captions, renditions, sounds, chapters, downloads };
+    details.lock_captions(&vault, folder)?;
     Ok(Prepared { slug, folder: folder.into(), vault, details })
 }
 

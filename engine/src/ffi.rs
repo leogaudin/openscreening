@@ -78,6 +78,10 @@ enum Call {
         file: PathBuf,
         into: PathBuf,
     },
+    /// Writes the captions into the film's folder, and gives the details without them.
+    LockCaptions {
+        film: Parts,
+    },
     Upload {
         film: Parts,
         access: Access,
@@ -275,6 +279,11 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         }
         Call::Matroska { file, into } => json(matroska::open(&file, &into)?),
         Call::Chapters { chapters, duration } => json(tracks::chapters(chapters, duration)),
+        Call::LockCaptions { film } => {
+            let mut film = Prepared::try_from(film)?;
+            film.details.lock_captions(&film.vault, &film.folder)?;
+            json(film.details)
+        }
         Call::Upload { film, access, address } => {
             let film = Prepared::try_from(film)?;
             json(film.upload(&film::Door::new(&access, &film.vault)?, &address)?)

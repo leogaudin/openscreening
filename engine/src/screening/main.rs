@@ -242,8 +242,8 @@ fn only_convert(order: Order, out: &Path) -> Result<(), Failure> {
     let ready = order.convert(&work)?;
     let files = out.join(format!("{}.files", ready.slug));
     std::fs::create_dir(&files)?;
-    for r in ready.details.files() {
-        std::fs::rename(work.join(&r.file), files.join(&r.file))?;
+    for (file, _) in ready.details.files() {
+        std::fs::rename(work.join(file), files.join(file))?;
     }
     let (door, page) = (Door::new(&access, &ready.vault)?, format!("{}.html", ready.slug));
     std::fs::write(out.join(&page), ready.page(&door, None)?)?;

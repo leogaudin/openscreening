@@ -206,6 +206,37 @@ fn film(folder: &Folder) -> Prepared {
     Prepared { slug: "abcdefgh2345".into(), folder: folder.0.clone(), vault: Vault::default(), details }
 }
 
+/// Viewers get only the captions they choose, so each of them is a locked file.
+#[test]
+fn captions_become_locked_files() {
+    let folder = Folder::new();
+    let mut film = film(&folder);
+    let long = "ä".repeat(Download::CHUNK as usize);
+    film.details.captions.push(Captions { label: "German".into(), language: "de".into(), vtt: long.clone(), file: None });
+    let before = film.bytes();
+    film.details.lock_captions(&film.vault, &film.folder).unwrap();
+    let details = film.details.clone();
+    film.details.lock_captions(&film.vault, &film.folder).unwrap();
+    assert_eq!(film.details, details, "once is enough");
+    assert!(!serde_json::to_string(&details).unwrap().contains("secret words"));
+
+    let files: Vec<_> = details.files().map(|(name, size)| (name, size, std::fs::metadata(folder.0.join(name)).unwrap().len())).collect();
+    assert_eq!(files.iter().map(|f| f.0).collect::<Vec<_>>(), ["1080.bin", "captions-1.bin", "captions-2.bin"]);
+    assert!(files.iter().all(|(_, said, is)| said == is) && film.bytes() == before + files[1].1 + files[2].1);
+    let locked = std::fs::read(folder.0.join("captions-2.bin")).unwrap();
+    let open =
+        |i: usize| open_chunk(&film.vault.master, locked.chunks(Download::SEALED as usize).nth(i).unwrap(), "captions-2.bin", i as u64).unwrap();
+    assert_eq!([open(0), open(1)].concat(), long.as_bytes());
+
+    // They go where the film goes.
+    let steps = film.upload(&Door::Link, "https://example.com/abcdefgh2345").unwrap();
+    assert!(serde_json::to_string(&steps).unwrap().contains("abcdefgh2345.files/captions-2.bin"));
+    let library = Library::open(folder.0.join("library"), Box::new(ShortMemory::default())).unwrap();
+    library.host(&film, &Access::Link, "https://example.com/x/abcdefgh2345").unwrap();
+    let kept = library.find("captions-2.bin", "abcdefgh2345").unwrap();
+    assert_eq!((kept.size, kept.read(0..kept.size).unwrap()), (locked.len() as u64, locked));
+}
+
 #[test]
 fn a_rendition_knows_its_numbers() {
     let r = film(&Folder::new()).details.renditions.remove(0);
@@ -579,9 +610,38 @@ fn languages_are_a_choice_and_microphones_belong_together() {
     assert_eq!(made(&film), [is("French (VFF)", "fr", &[1]), is("German", "de", &[0]), is("French (VFF) 2", "fr", &[2])]);
     // Some programs switch every track on.
     let film = [track("eng", "English 5.1", true), track("spa", "", true)];
-    assert_eq!(made(&film), [is("English 5.1", "en", &[0]), is("Spanish", "es", &[1])]);
+    assert_eq!(made(&film), [is("English", "en", &[0]), is("Spanish", "es", &[1])]);
     let film = [track("eng", "", true), track("eng", "Director's\ncommentary", true)];
     assert_eq!(made(&film), [is("English", "en", &[0]), is("English (Director's commentary)", "en", &[1])]);
+}
+
+/// Titles from real films: file names, formats and the language again. Viewers get another format, in stereo.
+#[test]
+fn a_title_says_only_what_viewers_can_use() {
+    let name = |language: &str, title: &str| captions(&track(language, title, false), String::new(), &mut vec![]).label;
+    for (language, title, want) in [
+        ("fre", "FR VFI : DTS-HD MA 5.1", "French (VFI)"),
+        ("fre", "FR Forced : SRT", "French (forced)"),
+        ("fre", "French (France) SDH", "French (France, SDH)"),
+        ("fr-FR", "French (France)", "French (France)"),
+        ("en-US", "", "English (US)"),
+        ("fre", "Francais VFQ AC3 5.1", "French (VFQ)"),
+        ("fre", "VOF  DDP 5.1 Atmos  768 kbps", "French (VOF)"),
+        ("eng", "ENG VO : DDP 7.1", "English (VO)"),
+        ("eng", "A.Film.1985.REMASTERED.1080p.BluRay.x264.TrueHD.7.1.Atmos-GROUP", "English"),
+        ("eng", "English [Full]", "English"),
+        ("eng", "Dolby Atmos 5.1", "English"),
+        ("eng", "Original English Dub (1998)", "English (Original Dub, 1998)"),
+        ("eng", "Director's commentary, 2.0 Stereo", "English (Director's commentary)"),
+        ("spa", "Spanish DTS@1509Kbps 6 chnls", "Spanish"),
+        ("por", "Brazilian Portuguese [Forced]", "Portuguese (Brazilian, forced)"),
+        ("chi", "Chinese (Simplified) [Full]", "Chinese (Simplified)"),
+        ("fil", "Filipino", "Filipino"),
+        ("", "Español", "Español"),
+        ("", "PGS", "Captions 1"),
+    ] {
+        assert_eq!(name(language, title), want, "{title}");
+    }
 }
 
 #[test]
@@ -590,7 +650,7 @@ fn captions_from_inside_a_film_have_names_of_their_own() {
     let mut name = |track: Track| captions(&track, String::new(), &mut labels).label;
     assert_eq!(name(track("fra", "", true)), "French 2");
     assert_eq!(name(Track { is_forced: true, ..track("fra", "", false) }), "French (forced)");
-    assert_eq!(name(Track { is_for_deaf: true, ..track("pt-BR", "", false) }), "Portuguese (BR) (SDH)");
+    assert_eq!(name(Track { is_for_deaf: true, ..track("pt-BR", "", false) }), "Portuguese (BR, SDH)");
     assert_eq!(name(track("", "", false)), "Captions 5");
     let cue = |start, end, text: &str| Cue { start, end, text: text.into() };
     let vtt = web_vtt_of(&[cue(1.5, 3661.25, "a < b\n\n--> c"), cue(5., 6., " \n"), cue(7., 7., "x")]);

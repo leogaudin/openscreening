@@ -60,7 +60,7 @@ pub fn mixes(tracks: &[Track]) -> Vec<Mix> {
 
 /// Captions from inside the film. `labels` are the names that are taken.
 pub fn captions(track: &Track, vtt: String, labels: &mut Vec<String>) -> Captions {
-    Captions { label: own(name(track, "Captions", labels.len() + 1), labels), language: tag(track), vtt }
+    Captions { label: own(name(track, "Captions", labels.len() + 1), labels), language: tag(track), vtt, file: None }
 }
 
 pub fn web_vtt(cues: &[Cue]) -> String {
@@ -85,7 +85,7 @@ pub fn chapters(found: Vec<Chapter>, duration: f64) -> Vec<Chapter> {
     all.sort_by(|a, b| a.time.total_cmp(&b.time));
     all.dedup_by(|b, a| b.time - a.time < 0.5);
     for (i, chapter) in all.iter_mut().enumerate() {
-        chapter.title = one_line(&chapter.title);
+        chapter.title = one_line(&chapter.title, 60);
         if chapter.title.is_empty() {
             chapter.title = format!("Chapter {}", i + 1);
         }
@@ -99,25 +99,76 @@ fn tag(track: &Track) -> String {
 
 /// What viewers read in the menu: "French", "English (Commentary)", "German (forced)".
 fn name(track: &Track, kind: &str, number: usize) -> String {
-    let title = one_line(&track.title);
-    let says = |word: &str| title.to_lowercase().contains(&word.to_lowercase());
-    let (mut name, mut more) = match language(&track.language) {
-        Some((_, language)) if says(&language) => (title.clone(), vec![]),
-        Some((_, language)) => (language, vec![title.clone()]),
-        None if title.is_empty() => (format!("{kind} {number}"), vec![]),
-        None => (title.clone(), vec![]),
+    let (known, region) = (entry(&track.language).and_then(|line| line.split_once(' ')), track.language.split_once(['-', '_']));
+    let mut title = Title::new(&track.title, &entry(&track.language).map_or(String::new(), |line| format!("{line} {OWN_NAMES}")));
+    title.is_forced |= track.is_forced;
+    title.is_for_deaf |= track.is_for_deaf;
+    let name = match known {
+        Some((_, name)) => {
+            // "French (France)" says it already.
+            title.parts.extend(region.filter(|_| title.parts.is_empty()).map(|(_, region)| region.to_owned()));
+            name.to_owned()
+        }
+        None if title.parts.is_empty() => format!("{kind} {number}"),
+        None => title.parts.remove(0),
     };
-    more.retain(|text| !text.is_empty());
-    if track.is_forced && !says("forced") {
-        more.push("forced".into());
+    let mut more = title.parts;
+    more.extend(title.is_forced.then(|| "forced".into()));
+    more.extend(title.is_for_deaf.then(|| "SDH".into()));
+    if more.is_empty() { name } else { format!("{name} ({})", more.join(", ")) }
+}
+
+/// What a track's title says that viewers can use. "FR VFF : DTS-HD MA 5.1" says "VFF", and "French [Full]" nothing new.
+struct Title {
+    parts: Vec<String>,
+    is_forced: bool,
+    is_for_deaf: bool,
+}
+
+impl Title {
+    /// `known`: words that only say the track's language again.
+    fn new(text: &str, known: &str) -> Self {
+        let mut title = Title { parts: vec![], is_forced: false, is_for_deaf: false };
+        let text = one_line(text, 300);
+        // The name of a whole file.
+        if text.split(' ').any(|word| word.matches('.').count() > 3) {
+            return title;
+        }
+        for part in text.split(['(', ')', '[', ']', '|', ':', ',']) {
+            let mut words: Vec<&str> = vec![];
+            for word in part.split(' ') {
+                let plain = word.to_lowercase();
+                match plain.as_str() {
+                    "forced" | "forcés" | "forces" => title.is_forced = true,
+                    "sdh" => title.is_for_deaf = true,
+                    // The number before it belongs to it: "768 kbps", "6 channels".
+                    "kbps" | "kb/s" | "ch" | "chnls" | "channels" => drop(words.pop_if(|word| word.parse::<f64>().is_ok())),
+                    _ if known.split([' ', ',']).any(|k| k.to_lowercase() == plain) || is_technical(&plain) => {}
+                    _ => words.push(word),
+                }
+            }
+            let part = words.join(" ");
+            let part = part.trim_matches(|c: char| c == '-' || c == '–' || c.is_whitespace());
+            if !part.is_empty() {
+                title.parts.push(part.chars().take(60).collect());
+            }
+        }
+        title
     }
-    if track.is_for_deaf && !says("sdh") {
-        more.push("SDH".into());
-    }
-    if !more.is_empty() {
-        name = format!("{name} ({})", more.join(", "));
-    }
-    name
+}
+
+/// How the track was stored in the film. Viewers get another format, in stereo.
+fn is_technical(word: &str) -> bool {
+    const WORDS: &str = "full subtitle subtitles sub subs srt subrip ass ssa pgs vobsub vtt webvtt utf-8 utf8 \
+        dolby digital atmos truehd surround stereo mono dts-hd dts-x dts-es ma hra master-audio e-ac-3 ac-3 dd+ he-aac \
+        itunes dvd bluray blu-ray web-dl webrip";
+    const FORMATS: [&str; 11] = ["ac3", "eac3", "ddp", "dd", "dts", "aac", "flac", "opus", "mp3", "lpcm", "pcm"];
+    let is_number = |text: &str| text.trim_end_matches("kbps").trim_start_matches('@').chars().all(|c| c.is_ascii_digit() || c == '.');
+    // "ddp5.1", "dts@1509kbps", "192kbps", and channels such as "7.1".
+    WORDS.split_whitespace().any(|w| w == word)
+        || FORMATS.iter().any(|format| word.strip_prefix(format).is_some_and(is_number))
+        || (word.ends_with("kbps") && is_number(word))
+        || matches!(word.as_bytes(), [b'1'..=b'9', b'.', b'0'..=b'2'])
 }
 
 /// Two tracks never have the same name.
@@ -128,23 +179,31 @@ fn own(label: String, labels: &mut Vec<String>) -> String {
     free
 }
 
-fn one_line(text: &str) -> String {
+fn one_line(text: &str, longest: usize) -> String {
     let words: Vec<_> = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect();
-    words.join(" ").chars().take(60).collect()
+    words.join(" ").chars().take(longest).collect()
 }
 
 /// The tag for browsers and the English name of a language, from a code of two or three letters: "fre", "fr", "pt-BR".
 pub fn language(code: &str) -> Option<(String, String)> {
-    let code = code.replace('_', "-");
-    let (code, region) = code.split_once('-').map_or((code.as_str(), None), |(code, region)| (code, Some(region)));
-    let (codes, name) =
-        LANGUAGES.lines().filter_map(|l| l.split_once(' ')).find(|(codes, _)| codes.split(',').any(|c| c.eq_ignore_ascii_case(code)))?;
+    let (codes, name) = entry(code)?.split_once(' ')?;
     let tag = codes.split(',').next()?;
-    Some(match region {
-        Some(region) => (format!("{tag}-{region}"), format!("{name} ({region})")),
+    Some(match code.split_once(['-', '_']) {
+        Some((_, region)) => (format!("{tag}-{region}"), format!("{name} ({region})")),
         None => (tag.to_owned(), name.to_owned()),
     })
 }
+
+/// The line of a language in the list.
+fn entry(code: &str) -> Option<&'static str> {
+    let code = code.split(['-', '_']).next()?;
+    LANGUAGES
+        .lines()
+        .find(|line| line.split([',', ' ']).take_while(|c| c.starts_with(char::is_lowercase)).any(|c| c.eq_ignore_ascii_case(code)))
+}
+
+/// What the most common languages call themselves, and French films the English sound.
+const OWN_NAMES: &str = "français francais anglais español deutsch italiano português";
 
 /// ISO 639: the short code, and the long ones that films use.
 const LANGUAGES: &str = "\

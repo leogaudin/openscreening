@@ -22,7 +22,9 @@ public enum Access: Encodable, Sendable, Equatable {
 public struct Captions: Codable, Sendable, Equatable {
     public var label: String
     public var language: String
+    /// Empty once the captions have a locked file of their own.
     public var vtt: String
+    var file: Download?
 
     public init(label: String, language: String, vtt: String) { (self.label, self.language, self.vtt) = (label, language, vtt) }
 
@@ -134,7 +136,9 @@ public struct Studio: Sendable {
             title: title, by: by, note: note, duration: info.duration, width: info.width, height: info.height, frameRate: info.frameRate,
             asksForNotes: asksForNotes, poster: try await Self.poster(film, at: cover ?? 0), captions: original.captions, renditions: made.renditions,
             sounds: made.sounds, chapters: original.chapters)
-        return Prepared(slug: try Engine.ask("slug", ["title": named ? title : ""]), folder: folder, master: master, details: details)
+        var ready = Prepared(slug: try Engine.ask("slug", ["title": named ? title : ""]), folder: folder, master: master, details: details)
+        ready.details = try Engine.ask("lockCaptions", ["film": ready])
+        return ready
     }
 
     /// Puts a film in a storage. Files that arrived in an earlier try are not sent again.
