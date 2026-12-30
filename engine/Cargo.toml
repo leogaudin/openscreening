@@ -24,6 +24,11 @@ required-features = ["encryption"]
 name = "matroska"
 path = "tests/matroska.rs"
 
+[[test]]
+name = "serve"
+path = "tests/serve.rs"
+required-features = ["cli"]
+
 [dependencies]
 any_ascii = "0.3"
 base64 = "0.23"
@@ -36,6 +41,7 @@ unicode-normalization = "0.1"
 aws-lc-rs = { version = "1", default-features = false, features = ["alloc", "aws-lc-sys"], optional = true }
 
 # Only the command line has a network of its own.
+httparse = { version = "1", optional = true }
 rustix = { version = "1", optional = true }
 signal-hook = { version = "0.4", optional = true }
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"], optional = true }
@@ -44,7 +50,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"], optiona
 [features]
 default = ["cli"]
 encryption = ["dep:aws-lc-rs"]
-cli = ["encryption", "dep:rustix", "dep:signal-hook", "dep:tungstenite", "dep:ureq"]
+cli = ["encryption", "dep:httparse", "dep:rustix", "dep:signal-hook", "dep:tungstenite", "dep:ureq"]
 
 [profile.release]
 lto = true

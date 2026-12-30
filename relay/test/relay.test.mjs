@@ -86,7 +86,7 @@ test("passes files and parts of files on unchanged, and counts them", async () =
 test("says so when there is nothing to show", async () => {
   const p = await shared.person(), asleep = await shared.get(`/${p.name}/${FILM}`);
   assert.equal(asleep.statusCode, 503);
-  assert.match((await read(asleep)).toString(), /Mac is offline/);
+  assert.match((await read(asleep)).toString(), /computer is offline/);
   const m = await p.mac(() => undefined);
   assert.equal((await shared.get(`/${p.name}/${FILM}`)).statusCode, 404);
   assert.equal((await shared.get(`/${p.name}/${FILM}.files/film.json`)).statusCode, 404);

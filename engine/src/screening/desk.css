@@ -1,0 +1,80 @@
+/* The same colours as the app and the website: warm walls, and marquee yellow for the one thing to press. */
+:root {
+  color-scheme: light dark;
+  --wall: light-dark(#f1eee7, #100f0e); --panel: light-dark(#fbf9f5, #1a1917); --line: light-dark(#ddd8cd, #322f2b);
+  --ink: light-dark(#1b1916, #f5f1e8); --quiet: light-dark(#6b6459, #a8a094); --link: light-dark(#7d5800, #ffc83a);
+  --bulb: #ffc83a; --on-bulb: #1b1406; --bad: light-dark(#a3281b, #ff9c8a); --hover: light-dark(#eae5d9, #262421);
+  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+* { box-sizing: border-box; min-width: 0 }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--wall); color: var(--ink); -webkit-text-size-adjust: 100% }
+h1, h2, p, ul { margin: 0; padding: 0 }
+h1 { font-size: 32px; line-height: 1.1; letter-spacing: -.025em }
+h2 { font-size: 22px; line-height: 1.2; letter-spacing: -.02em; overflow-wrap: anywhere }
+ul { list-style: none }
+a { color: var(--link); text-underline-offset: 3px }
+button, input { font: inherit; color: inherit }
+button { min-height: 40px; padding: 0 16px; border: 0; border-radius: 20px; background: var(--hover); font-weight: 550; cursor: pointer; white-space: nowrap }
+button:hover { filter: brightness(.96) }
+button:disabled { opacity: .5; cursor: default }
+.main { background: var(--bulb); color: var(--on-bulb); font-weight: 650 }
+.plain { background: none; color: var(--quiet); padding: 0 8px }
+.plain:hover { color: var(--ink) }
+.bad { background: none; color: var(--bad); box-shadow: inset 0 0 0 1.5px currentColor }
+:focus-visible { outline: 3px solid var(--bulb); outline-offset: 2px }
+.quiet { color: var(--quiet) }
+.trouble { color: var(--bad) }
+input:not([type=radio], [type=checkbox]) { display: block; width: 100%; height: 44px; margin-top: 6px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel) }
+
+#gate { min-height: 100vh; min-height: 100dvh; width: min(340px, 100% - 40px); margin: auto; display: grid; align-content: center; gap: 18px }
+#gate button { min-height: 46px; border-radius: 23px }
+
+main { width: min(860px, 100% - 32px); margin: auto; padding: clamp(24px, 6vw, 64px) 0 }
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px }
+#about { margin: 8px 0 28px; color: var(--quiet) }
+#jobs, #films { display: grid; gap: 10px }
+#jobs:not(:empty) { margin-bottom: 28px }
+#jobs li, #films li { background: var(--panel); border-radius: 16px; box-shadow: 0 0 0 1px var(--line) }
+#jobs li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 16px; padding: 14px 16px }
+#jobs b, #films b { overflow-wrap: anywhere; font-weight: 620 }
+#jobs p { grid-column: 1; font-size: 15px }
+#jobs button { grid-area: 1 / 2 / span 2 }
+progress { grid-column: 1 / -1; width: 100%; height: 6px; margin-top: 8px; appearance: none; border: 0; border-radius: 3px; background: var(--hover); overflow: hidden }
+progress::-webkit-progress-bar { background: var(--hover); border-radius: 3px }
+progress::-webkit-progress-value { background: var(--bulb); border-radius: 3px; transition: width .6s }
+progress::-moz-progress-bar { background: var(--bulb) }
+#films li { display: grid; grid-template-columns: 148px 1fr; gap: 12px 18px; padding: 12px }
+#films img { width: 148px; height: 84px; object-fit: cover; border-radius: 8px; background: var(--hover) }
+#films .words { align-self: center }
+#films .words p { font-size: 15px; color: var(--quiet) }
+#films .buttons { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px }
+#films .buttons a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 20px; background: var(--hover); color: inherit; font-weight: 550; text-decoration: none }
+#films .buttons .plain { margin-left: auto }
+#films > p { padding: 48px 20px; text-align: center; color: var(--quiet); border: 1.5px dashed var(--line); border-radius: 16px; text-wrap: balance }
+footer { margin-top: 32px; text-align: center }
+@media (min-width: 700px) { #films li { grid-template-columns: 148px 1fr auto } #films .buttons { grid-column: 3; align-self: center; flex-wrap: nowrap } }
+@media (max-width: 440px) { #films li { grid-template-columns: 96px 1fr } #films img { width: 96px; height: 54px } }
+
+dialog { width: min(520px, 100% - 24px); max-height: min(720px, 100% - 24px); padding: 0; border: 0; border-radius: 20px; background: var(--wall); color: inherit; box-shadow: 0 0 0 1px var(--line), 0 30px 90px #0006 }
+dialog::backdrop { background: #0008 }
+dialog form { display: grid; gap: 18px; padding: 22px }
+dialog .buttons { display: flex; justify-content: flex-end; gap: 8px }
+dialog .buttons .plain { margin-right: auto }
+#way { display: flex; flex-wrap: wrap; gap: 2px 6px; font-size: 15px }
+#way button { min-height: 32px; padding: 0 4px; background: none; color: var(--link); white-space: normal; text-align: left; overflow-wrap: anywhere }
+#way button:not(:last-child)::after { content: "  ›"; color: var(--quiet); white-space: pre }
+#entries { display: grid; max-height: 380px; overflow: auto; margin: 0 -8px; align-content: start }
+#entries button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px 10px; border-radius: 10px; background: none; font-weight: 450; text-align: left; white-space: normal }
+#entries button:hover { background: var(--hover) }
+#entries span { flex: 1; overflow-wrap: anywhere }
+#entries small { color: var(--quiet); font-size: 14px; white-space: nowrap }
+#entries svg { width: 20px; flex: none; color: var(--quiet) }
+fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 4px }
+legend { padding: 0 0 4px }
+.pick { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; cursor: pointer }
+.pick input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: light-dark(#8a6200, #ffc83a) }
+.pick small { display: block; color: var(--quiet); font-size: 14px }
+#said { position: fixed; inset: auto 0 24px; margin: auto; width: fit-content; max-width: calc(100% - 32px); padding: 10px 18px; border-radius: 20px; background: var(--ink); color: var(--wall); font-weight: 550; opacity: 0; transform: translateY(8px); transition: .2s; pointer-events: none }
+#said.on { opacity: 1; transform: none }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }

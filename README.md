@@ -29,16 +29,19 @@ plays it in any current browser.
 - **Notes from viewers.** Send a cut and ask for notes. Viewers write about any moment and send you the text; paste it in
   the app to get markers for DaVinci Resolve or a spreadsheet.
 - **Anywhere.** Works as a page, or embedded in your own site.
-- **On a server too.** The [command line](docs/command-line.md) runs on Linux and shows your films all day.
+- **On a server too.** A Linux server or a Raspberry Pi shows your films all day, and you manage them in a browser.
+  [How to start one](docs/server.md).
 
 <img src="docs/page.jpg" alt="A film's page" width="820">
 
 ## What you need
 
-- An Apple silicon Mac with macOS 15 or later. The app is coming to the App Store; until then, [build it](#build-it). Or any computer with Linux for the [command line](docs/command-line.md).
+- An Apple silicon Mac with macOS 15 or later. The app is coming to the App Store; until then, [build it](#build-it). Or
+  any computer with Linux, [as a server](docs/server.md) or for the [command line](docs/command-line.md).
 - One way to reach your viewers:
   - **From your Mac**, through a [relay](relay/README.md): a small server that passes the locked film on and keeps nothing.
     You can run your own for free.
+  - **From your own server**, at an address of yours. [How to start one](docs/server.md).
   - **From your own storage**: Cloudflare R2, Amazon S3, Backblaze B2, or anything else that speaks the S3 protocol, such
     as Garage on your own server. [How to set one up](docs/storage.md).
 

@@ -5,6 +5,12 @@ Raspberry Pi it can show your films all day.
 
 ## Get it
 
+On Linux:
+
+```sh
+curl -fsSL https://openscreening.app/install.sh | sh
+```
+
 With Docker, ffmpeg is included:
 
 ```sh
@@ -36,34 +42,25 @@ screening allow "film" --open
 screening remove "film"
 ```
 
-`serve` notices new films by itself. Every language, caption track and chapter in the file comes along, also from MKV files.
-Captions that are pictures, as on discs, stay out. `screening --help` shows the rest: captions from other files, files to
-download, notes from viewers.
+`serve` notices new films by itself. Every language, caption track and chapter in the file comes along, also from MKV files. So do
+captions next to it with the same name, like `film.en.srt`. Captions that are pictures, as on discs, stay out.
+`screening --help` shows the rest: captions from other files, files to download, notes from viewers.
 
 With `--storage`, the film goes to [your own storage](storage.md) instead, and `serve` isn't needed. Set `S3_ENDPOINT`,
 `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` and `PUBLIC_URL` first, then try them with `screening check`.
 
 ## On a server
 
-Save this as `compose.yml`, with the folder of your films in place of `/srv/films`, and start it with `docker compose up -d`:
+[OpenScreening on a server](server.md) shows how to keep films online all day, with a page in the browser to manage them.
+`screening install` keeps `serve` running there, `screening status` shows how it is doing, and `screening uninstall` ends it.
+These settings change it. They come from the environment, or from the file `settings` where kept films are:
 
-```yaml
-services:
-  screening:
-    build: https://github.com/leogaudin/openscreening.git#main:engine
-    restart: unless-stopped
-    init: true
-    volumes: ["library:/films", "/srv/films:/in:ro"]
-volumes: { library: {} }
-```
-
-Then add films to it:
-
-```sh
-docker compose exec screening screening add "/in/Final cut.mov"
-```
-
-The server only makes outgoing connections. It needs no open port, no domain and no certificate.
+| Setting | |
+|---|---|
+| `PASSWORD` | Opens your page, where you add and manage films. Without it there is no page |
+| `FILMS` | The folder your page takes films from. In the image: `/in` |
+| `PORT` | Where your page is. Default: `8000` |
+| `ADDRESS` | Shows films at your own address, like `https://films.example.com`, and not through a relay |
 
 ## Relay
 

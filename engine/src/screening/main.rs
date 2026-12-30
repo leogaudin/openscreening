@@ -1,9 +1,13 @@
 //! The command line: puts films online from any computer with ffmpeg, a server without a screen included.
 
 mod convert;
+mod desk;
 mod keys;
 mod net;
+mod service;
+mod site;
 
+use desk::Desk;
 use keys::{Files, ShortMemory};
 use net::{Account, Bucket, Relay};
 use openscreening::captions::Captions;
@@ -11,6 +15,7 @@ use openscreening::film::{Access, Door, Prepared, tail};
 use openscreening::library::{Film, Kind, Library, Place, Secrets};
 use openscreening::storage::Storage;
 use openscreening::{notes, relay};
+use serde_json::{Value, json};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::collections::HashSet;
@@ -28,13 +33,17 @@ type Failure = Box<dyn std::error::Error + Send + Sync>;
 const HELP: &str = "\
 Usage: screening <film> [options]      Show a film from this computer until you press Ctrl-C
        screening add <film> [options]  Keep a film: show it with `screening serve`, or put it in a storage
-       screening serve                 Show the kept films from this computer, for as long as this runs
+       screening serve                 Show the kept films from this computer, for as long as this runs.
+                                       With PASSWORD set, you can add and manage films in a browser
        screening list                  The kept films and their links
        screening allow <film> --link | --password <text> | --open
                                        Change who can watch
        screening offer <film> <file>   Let viewers save a file
        screening notes [<film>]        Turn the notes that a viewer sent (standard input) into markers for DaVinci Resolve
        screening remove <film>         Take a film offline and forget it
+       screening install               Linux: keep `screening serve` running, also after a restart of the computer
+       screening uninstall             Take that away again. Your films stay
+       screening status                Whether it runs, what it converts, and whether the relay answers
        screening account               What is left at the relay, and where to get more
        screening check                 Test the storage
 
@@ -55,7 +64,11 @@ Options:
 
 Kept films are named by their title or by the last part of their link.
 
-Settings, from the environment:
+Settings, from the environment or from the file `settings` where kept films are (NAME=value):
+  PASSWORD              With serve: opens your page, on PORT (default: 8000)
+  FILMS                 The folder your page takes new films from
+  ADDRESS               Show films at your own address, like https://films.example.com, and not through a relay.
+                        A web server that passes requests on to PORT gives it https
   RELAY_URL             Default: https://watch.openscreening.app
   RELAY_KEY             For a relay that isn't open to everybody
   RELAY_SECRET          Your account at the relay, 43 characters. Default: made once and kept
@@ -91,7 +104,12 @@ fn run(args: Vec<String>) -> Result<(), Failure> {
         ("remove", 1) => remove(&args.next().unwrap()),
         ("account", 0) => account(),
         ("check", 0) => bucket()?.check().and_then(|()| say("Viewers can reach this storage.")),
-        ("add" | "serve" | "list" | "allow" | "offer" | "notes" | "remove" | "account" | "check", _) if !Path::new(&first).is_file() => {
+        ("install", 0) => service::install(),
+        ("uninstall", 0) => service::uninstall(),
+        ("status", 0) => service::status(),
+        ("install" | "uninstall" | "status" | "add" | "serve" | "list" | "allow" | "offer" | "notes" | "remove" | "account" | "check", _)
+            if !Path::new(&first).is_file() =>
+        {
             Err(HELP.into())
         }
         _ => show(Order::read(std::iter::once(first).chain(args))?),
@@ -178,13 +196,16 @@ impl Order {
             title,
             by: self.by,
             note: self.note,
-            captions: self.captions,
+            captions: if self.captions.is_empty() { convert::captions_beside(&film) } else { self.captions },
             asks_for_notes: self.asks_for_notes,
             named,
             ultra: self.ultra,
         };
         let began = Instant::now();
-        let ready = convert::prepare(&film, wishes, folder, |share| progress("Converting", share))?;
+        let ready = convert::prepare(&film, wishes, folder, |share| {
+            progress("Converting", share);
+            true
+        })?;
         let d = &ready.details;
         let made = [
             (d.renditions.len(), "quality", "qualities"),
@@ -201,7 +222,8 @@ impl Order {
     /// Converts the film and keeps it in a library.
     fn keep(mut self, library: &Library, place: impl FnOnce(&Prepared, &Access) -> Result<Film, Failure>) -> Result<Film, Failure> {
         let (access, downloads) = (self.access.clone().unwrap_or(Access::Link), std::mem::take(&mut self.downloads));
-        let ready = self.convert(&scratch()?)?;
+        let work = work_folder(library)?;
+        let ready = self.convert(&work.path)?;
         let film = place(&ready, &access)?;
         for file in downloads {
             net::carry_out(library.offer(&film.id, &file)?, library, bucket, |share| progress(&format!("Uploading {}", file.display()), share))?;
@@ -219,14 +241,13 @@ fn show(order: Order) -> Result<(), Failure> {
     if let Some(out) = order.out.clone() {
         return only_convert(order, &out);
     }
-    let relay = relay()?;
-    let account = ready_account(&relay)?;
+    let way = Way::find()?;
+    let base = way.base()?;
     // A library for as long as the program runs.
     let library = Library::open(scratch()?.join("library"), Box::new(ShortMemory::default()))?;
-    let film = order.keep(&library, |ready, access| Ok(library.host(ready, access, &relay.page(&account, &ready.slug))?))?;
+    let film = order.keep(&library, |ready, access| Ok(library.host(ready, access, &format!("{base}/{}", ready.slug))?))?;
     say(library.link(&film))?;
-    stay(&relay, &library);
-    Ok(())
+    way.show(&library, None)
 }
 
 fn only_convert(order: Order, out: &Path) -> Result<(), Failure> {
@@ -265,9 +286,8 @@ fn add(order: Order) -> Result<(), Failure> {
             Ok(library.add(ready, access, &page)?)
         })?
     } else {
-        let relay = relay()?;
-        let account = ready_account(&relay)?;
-        order.keep(&library, |ready, access| Ok(library.host(ready, access, &relay.page(&account, &ready.slug))?))?
+        let base = Way::find()?.base()?;
+        order.keep(&library, |ready, access| Ok(library.host(ready, access, &format!("{base}/{}", ready.slug))?))?
     };
     if film.place == Place::Here {
         eprintln!("Viewers can watch while `screening serve` runs.");
@@ -276,16 +296,102 @@ fn add(order: Order) -> Result<(), Failure> {
 }
 
 fn serve() -> Result<(), Failure> {
-    let (library, relay) = (library()?, relay()?);
+    let (library, way) = (library()?, Way::find()?);
+    sweep(&library);
     let count = library.films().iter().filter(|film| film.place == Place::Here).count();
     let films = if count == 1 { "film" } else { "films" };
-    done(&format!("Showing {count} {films} through {}. New ones join by themselves.", relay.address));
-    stay(&relay, &library);
-    Ok(())
+    let place = match &way {
+        Way::Own(address) => format!("at {address}"),
+        Way::Through(relay) => format!("through {}", relay.address),
+    };
+    done(&format!("Showing {count} {films} {place}. New ones join by themselves."));
+    let password = setting("PASSWORD");
+    if password.as_ref().is_some_and(|password| password.chars().count() < 8) {
+        return Err("PASSWORD needs 8 characters or more: whoever knows it can remove your films".into());
+    }
+    way.show(&library, password)
+}
+
+/// How viewers reach this computer.
+enum Way {
+    /// At an address that leads here.
+    Own(String),
+    Through(Relay),
+}
+
+impl Way {
+    fn find() -> Result<Self, Failure> {
+        let Some(address) = setting("ADDRESS") else { return Ok(Self::Through(relay()?)) };
+        let address = address.trim_end_matches('/').to_owned();
+        let host = address.strip_prefix("https://").or_else(|| address.strip_prefix("http://")).unwrap_or_default();
+        if host.is_empty() {
+            return Err("ADDRESS must be a whole address, like https://films.example.com".into());
+        }
+        if address.starts_with("http://") && !["localhost", "127.0.0.1"].contains(&host.split(':').next().unwrap_or_default()) {
+            eprintln!("Browsers only open films at addresses with https. At {address} they will show an error.");
+        }
+        Ok(Self::Own(address))
+    }
+
+    /// What comes before the name of a film in its address. Fails before any work when nobody could watch.
+    fn base(&self) -> Result<String, Failure> {
+        Ok(match self {
+            Self::Own(address) => address.clone(),
+            Self::Through(relay) => format!("{}/{}", relay.address, ready_account(relay)?.name),
+        })
+    }
+
+    /// Shows the films for as long as the program runs, and with a password also the page of the owner.
+    fn show(&self, library: &Library, password: Option<String>) -> Result<(), Failure> {
+        IS_SHOWING.store(true, Ordering::Relaxed);
+        if let Self::Own(address) = self {
+            library.settle(address)?;
+        }
+        let listener = match self {
+            Self::Through(_) if password.is_none() => None,
+            _ => {
+                let port = setting("PORT").map_or(Ok(8000), |port| port.parse::<u16>().map_err(|_| "PORT must be a number"))?;
+                Some(site::listen(port).map_err(|e| format!("port {port} can't be used: {e}"))?)
+            }
+        };
+        let keys = keys()?;
+        let page = |slug: &str| Ok(format!("{}/{slug}", self.base()?));
+        let desk = password.map(|password| Desk::new(library, &keys, password, setting("FILMS").map(PathBuf::from), &page));
+        std::thread::scope(|scope| {
+            if let Some(listener) = &listener {
+                scope.spawn(|| {
+                    site::run(listener, |request| {
+                        let film = || match self {
+                            Self::Own(_) => site::film(library, request),
+                            Self::Through(_) => site::message(404, "No film here", "Films on this server have links to another address."),
+                        };
+                        desk.as_ref().and_then(|desk| desk.answer(request)).unwrap_or_else(film)
+                    });
+                });
+            }
+            if let Some(desk) = &desk {
+                scope.spawn(|| desk.work());
+                scope.spawn(|| desk.watch(|| self.about()));
+            }
+            if let Self::Through(relay) = self {
+                stay(relay, library);
+            }
+        });
+        Ok(())
+    }
+
+    fn about(&self) -> Value {
+        match self {
+            Self::Own(address) => json!({ "address": address }),
+            Self::Through(relay) => match relay.account() {
+                Ok(account) => json!({ "relay": relay.address, "left": account.left, "shop": account.shop, "blocked": account.blocked }),
+                Err(why) => json!({ "relay": relay.address, "trouble": why.to_string() }),
+            },
+        }
+    }
 }
 
 fn stay(relay: &Relay, library: &Library) {
-    IS_SHOWING.store(true, Ordering::Relaxed);
     let was_online = AtomicBool::new(true);
     relay.run(library, |state| match state {
         Ok(()) => {
@@ -393,7 +499,7 @@ fn home() -> Result<PathBuf, Failure> {
 }
 
 fn setting(name: &str) -> Option<String> {
-    env::var(name).ok().filter(|value| !value.is_empty())
+    env::var(name).ok().filter(|value| !value.is_empty()).or_else(|| service::kept(name))
 }
 
 fn keys() -> Result<Files, Failure> {
@@ -475,6 +581,40 @@ static IS_SHOWING: AtomicBool = AtomicBool::new(false);
 
 fn remember_to_clean(folder: &Path) {
     SCRATCH.lock().unwrap().get_or_insert_default().insert(folder.into());
+}
+
+/// Films are converted next to the library, where moving them in costs nothing and the disk has room for films.
+struct Work {
+    path: PathBuf,
+    /// Tells other programs that this work goes on.
+    _lock: std::fs::File,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn work_folder(library: &Library) -> Result<Work, Failure> {
+    let path = library.folder().join(format!("{WORK}{}", tail()));
+    DirBuilder::new().mode(0o700).create(&path)?;
+    remember_to_clean(&path);
+    let lock = std::fs::File::create(path.join("lock"))?;
+    lock.lock()?;
+    Ok(Work { path, _lock: lock })
+}
+
+const WORK: &str = ".work-";
+
+/// Removes what was left when the power went.
+fn sweep(library: &Library) {
+    for entry in library.folder().read_dir().into_iter().flatten().flatten() {
+        let is_left = || std::fs::File::open(entry.path().join("lock")).is_ok_and(|lock| lock.try_lock().is_ok());
+        if entry.file_name().to_string_lossy().starts_with(WORK) && is_left() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// A folder for work in progress.

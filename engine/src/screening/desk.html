@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f1eee7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#100f0e" media="(prefers-color-scheme: dark)">
+<title>Your films</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23100f0e'/%3E%3Cpath d='M12 9l11 7-11 7z' fill='%23ffc83a'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="desk.css">
+<script src="desk.js" type="module"></script>
+
+<form id="gate" hidden>
+  <h1>Your films</h1>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <p class="trouble" role="alert" hidden></p>
+  <button class="main">Open</button>
+</form>
+
+<main hidden>
+  <header>
+    <h1>Your films</h1>
+    <button class="main" id="add">Add a film</button>
+  </header>
+  <p id="about"></p>
+  <ul id="jobs"></ul>
+  <ul id="films"></ul>
+  <footer><button class="plain" id="leave">Sign out</button></footer>
+</main>
+
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="said" role="status"></div>
+</html>

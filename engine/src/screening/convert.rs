@@ -9,16 +9,22 @@ use openscreening::vault::Vault;
 use rustix::io::{FdFlags, fcntl_setfd};
 use serde_json::Value;
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Read, Write, pipe};
+use std::io::{self, BufRead, BufReader, PipeReader, PipeWriter, Read, Write, pipe};
 use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
 
 /// Seconds of film in one piece. A player can start at each half of it.
 const PIECE: f64 = 4.;
+
+/// After this time without any progress there will be none.
+const STUCK: Duration = Duration::from_secs(300);
 
 pub struct Wishes {
     pub title: String,
@@ -46,11 +52,13 @@ struct Source {
 }
 
 /// Converts and locks a film into `folder`.
-pub fn prepare(film: &Path, wishes: Wishes, folder: &Path, progress: impl Fn(f64) + Sync) -> Result<Prepared, Failure> {
+/// `progress` says whether to go on.
+pub fn prepare(film: &Path, wishes: Wishes, folder: &Path, progress: impl Fn(f64) -> bool + Sync) -> Result<Prepared, Failure> {
     let source = inspect(film)?;
     let vault = Vault::default();
     let tone = tone(source.hdr.as_deref())?;
-    let Made { renditions, sounds, subtitles } = convert(film, &source, &tone, wishes.ultra, &vault, folder, progress)?;
+    let subtitles = subtitles(film, &source)?;
+    let (renditions, sounds) = convert(film, &source, &tone, wishes.ultra, &vault, folder, progress)?;
     let poster = cover(film, &source, &tone)?;
     let FilmInfo { duration, width, height, frame_rate, .. } = source.info;
     let slug = film::slug(if wishes.named { &wishes.title } else { "" });
@@ -63,6 +71,16 @@ pub fn prepare(film: &Path, wishes: Wishes, folder: &Path, progress: impl Fn(f64
         Details { title, by, note, duration, width, height, frame_rate, asks_for_notes, poster, captions, renditions, sounds, chapters, downloads };
     details.lock_captions(&vault, folder)?;
     Ok(Prepared { slug, folder: folder.into(), vault, details })
+}
+
+/// The captions that lie next to a film and are named like it: `film.srt`, `film.en.srt`.
+pub fn captions_beside(film: &Path) -> Vec<Captions> {
+    let (Some(folder), Some(stem)) = (film.parent(), film.file_stem().and_then(|stem| stem.to_str())) else { return vec![] };
+    let names = folder.read_dir().into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok());
+    let mut names: Vec<_> = names.filter(|name| name.strip_prefix(stem).is_some_and(|rest| rest.starts_with('.'))).collect();
+    names.retain(|name| [".srt", ".vtt"].iter().any(|kind| name.to_lowercase().ends_with(kind)));
+    names.sort();
+    names.iter().filter_map(|name| Captions::new(name, &std::fs::read(folder.join(name)).ok()?).ok()).collect()
 }
 
 fn tool(name: &str) -> Command {
@@ -170,11 +188,54 @@ impl Drop for Running {
     }
 }
 
-/// What comes out of a film. The subtitles are WebVTT.
-struct Made {
-    renditions: Vec<Rendition>,
-    sounds: Vec<Sound>,
-    subtitles: Vec<String>,
+/// A pipe to read from, and ffmpeg's name for its other end, which it inherits. The writers have to be dropped once it runs.
+fn channel(writers: &mut Vec<PipeWriter>) -> Result<(PipeReader, String), Failure> {
+    let (reader, writer) = pipe()?;
+    fcntl_setfd(&writer, FdFlags::empty())?;
+    let name = format!("pipe:{}", writer.as_raw_fd());
+    writers.push(writer);
+    Ok((reader, name))
+}
+
+/// What ffmpeg has to say when it fails. The first complaint is the cause, the others follow from it. It starts with the part of
+/// ffmpeg, in brackets.
+fn failure(complaints: &str) -> Failure {
+    let first = complaints.lines().next().unwrap_or("");
+    let why = match first.split_once("] ") {
+        _ if complaints.contains("Unknown encoder") => "This ffmpeg has no H.264 encoder (libx264).",
+        Some((_, why)) => why,
+        None => first,
+    };
+    format!("The film could not be converted. {why}").into()
+}
+
+/// The caption tracks as WebVTT. They are read before the rest: ffmpeg 8.0 holds everything back until every output has begun, and
+/// waits forever for a caption track that is empty or starts late.
+fn subtitles(film: &Path, source: &Source) -> Result<Vec<String>, Failure> {
+    if source.subtitles.is_empty() {
+        return Ok(vec![]);
+    }
+    let (mut command, mut writers, mut readers) = (tool("ffmpeg"), vec![], vec![]);
+    command.args(["-v", "error", "-nostdin", "-i"]).arg(film);
+    for (index, _) in &source.subtitles {
+        let (reader, name) = channel(&mut writers)?;
+        command.args(["-map", &format!("0:{index}"), "-c:s", "webvtt", "-f", "webvtt", &name]);
+        readers.push(reader);
+    }
+    let mut child = Running(command.stderr(Stdio::piped()).spawn().map_err(missing)?);
+    drop(writers);
+    let read = |mut reader: PipeReader| {
+        let mut text = vec![];
+        let _ = reader.read_to_end(&mut text);
+        String::from_utf8_lossy(&text).into_owned()
+    };
+    let mut complaints = String::new();
+    let texts = thread::scope(|scope| {
+        let work: Vec<_> = readers.into_iter().map(|reader| scope.spawn(move || read(reader))).collect();
+        let _ = child.0.stderr.take().unwrap().read_to_string(&mut complaints);
+        work.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    if child.0.wait()?.success() { Ok(texts) } else { Err(failure(&complaints)) }
 }
 
 fn convert(
@@ -184,48 +245,48 @@ fn convert(
     ultra: bool,
     vault: &Vault,
     folder: &Path,
-    progress: impl Fn(f64) + Sync,
-) -> Result<Made, Failure> {
+    progress: impl Fn(f64) -> bool + Sync,
+) -> Result<(Vec<Rendition>, Vec<Sound>), Failure> {
     let outputs = ladder::outputs(&source.info, ultra);
     let (duration, count, (rate, base)) = (source.info.duration, outputs.len(), source.rate);
     let names = |kind: &str| (0..count).map(|i| format!("[{kind}{i}]")).collect::<String>();
 
     // Picture and sound both go on until the film is over, with the last picture or with silence: a browser stops where one of
     // them ends, and never finishes the film.
-    let mut graph = format!(
-        "[0:{}]fps={rate}/{base}:start_time=0,{tone}tpad=stop_mode=clone:stop_duration={duration},split={count}{}",
+    // HDR takes long. In the size that is needed, it takes a third of the time of 4K.
+    let small = outputs.iter().max_by_key(|o| o.width).filter(|_| !tone.is_empty());
+    let small = small.map(|o| format!("scale={}:{}:flags=bicubic,", o.width, o.height)).unwrap_or_default();
+    let mut picture = format!(
+        "[0:{}]fps={rate}/{base}:start_time=0,{small}{tone}tpad=stop_mode=clone:stop_duration={duration},split={count}{}",
         source.video,
         names("in")
     );
     for (i, o) in outputs.iter().enumerate() {
-        graph += &format!(";[in{i}]scale={}:{}:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p[v{i}]", o.width, o.height);
-    }
-    for (n, index) in source.audio.iter().enumerate() {
-        graph += &format!(";[0:{index}]aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo[s{n}]");
+        picture += &format!(";[in{i}]scale={}:{}:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p[v{i}]", o.width, o.height);
     }
     // One sound goes into every quality. With several, each has a file of its own, and the qualities have none.
     let (is_inside, alone) = (source.mixes.len() == 1, if source.mixes.len() > 1 { &source.mixes[..] } else { &[] });
-    for (n, mix) in source.mixes.iter().enumerate() {
-        let tracks: String = mix.tracks.iter().map(|n| format!("[s{n}]")).collect();
+    let sound = |(n, mix): (usize, &Mix)| {
+        let even = "aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo";
+        let tracks: String = mix.tracks.iter().map(|n| format!("[0:{}]{even}[s{n}];", source.audio[*n])).collect();
+        let inputs: String = mix.tracks.iter().map(|n| format!("[s{n}]")).collect();
         let to = if is_inside { format!(",asplit={count}{}", names("a")) } else { format!("[m{n}]") };
-        graph += &format!(";{tracks}amix=inputs={}:normalize=0,apad{to}", mix.tracks.len());
-    }
-
-    let mut command = tool("ffmpeg");
-    command.args(["-v", "error", "-nostdin", "-progress", "pipe:1", "-i"]).arg(film).args(["-filter_complex", &graph]);
-    let mut writers = vec![];
-    let mut channel = || -> Result<_, Failure> {
-        let (reader, writer) = pipe()?;
-        // ffmpeg inherits this end.
-        fcntl_setfd(&writer, FdFlags::empty())?;
-        let name = format!("pipe:{}", writer.as_raw_fd());
-        writers.push(writer);
-        Ok((reader, name))
+        format!("{tracks}{inputs}amix=inputs={}:normalize=0,apad{to}", mix.tracks.len())
     };
+    let graphs = std::iter::once(picture).chain(source.mixes.iter().enumerate().map(sound));
+
+    // A server also has to send films meanwhile.
+    let mut command = tool("nice");
+    command.args(["-n", "10", "ffmpeg", "-v", "error", "-nostdin", "-progress", "pipe:1", "-i"]).arg(film);
+    for graph in graphs {
+        command.args(["-filter_complex", &graph]);
+    }
+    let mut writers = vec![];
+    let mut channel = || channel(&mut writers);
     let (length, sound) = (duration.to_string(), ["-c:a", "aac", "-b:a", "160k"]);
     // Every fragment is complete, and says itself when it starts.
     let fragments = "+delay_moov+default_base_moof+negative_cts_offsets";
-    let (mut files, mut texts) = (vec![], vec![]);
+    let mut files = vec![];
     for (i, o) in outputs.iter().enumerate() {
         command.args(["-map", &format!("[v{i}]")]);
         if is_inside {
@@ -247,57 +308,52 @@ fn convert(
         command.args(["-movflags", fragments, "-frag_duration", &format!("{}", PIECE / 2. * 1e6), "-f", "mp4", &name]);
         files.push((reader, format!("sound-{}.bin", n + 1), (0, 0)));
     }
-    for (index, _) in &source.subtitles {
-        let (reader, name) = channel()?;
-        command.args(["-map", &format!("0:{index}"), "-c:s", "webvtt", "-f", "webvtt", &name]);
-        texts.push(reader);
-    }
-    let mut child = Running(command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(missing)?);
+    let child = Mutex::new(Running(command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(missing)?));
     drop(writers);
 
-    let (stdout, mut stderr) = (child.0.stdout.take().unwrap(), child.0.stderr.take().unwrap());
-    let (made, subtitles, complaints) = thread::scope(|scope| {
+    let (stdout, mut stderr) = {
+        let mut child = child.lock().unwrap();
+        (child.0.stdout.take().unwrap(), child.0.stderr.take().unwrap())
+    };
+    let is_stuck = AtomicBool::new(false);
+    let (made, complaints) = thread::scope(|scope| {
         let work: Vec<_> = files
             .into_iter()
             .enumerate()
             .map(|(i, (reader, name, size))| scope.spawn(move || keep(reader, name, size, i as u32, is_inside || size.0 == 0, vault, folder)))
             .collect();
-        let read = |mut reader: io::PipeReader| {
-            let mut text = vec![];
-            let _ = reader.read_to_end(&mut text);
-            String::from_utf8_lossy(&text).into_owned()
-        };
-        let texts: Vec<_> = texts.into_iter().map(|reader| scope.spawn(move || read(reader))).collect();
         scope.spawn(|| {
+            // ffmpeg says twice a second how far it is, also when it waits for itself, which some versions do.
+            let (mut news, mut moved) = (["frame=", "total_size=", "out_time_us="].map(|name| (name, String::new())), Instant::now());
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some(time) = line.strip_prefix("out_time_us=").and_then(|t| t.parse::<f64>().ok()) {
-                    progress((time / 1e6 / duration).clamp(0., 1.));
+                let Some((name, last)) = news.iter_mut().find(|(name, _)| line.starts_with(*name)) else { continue };
+                if *last != line {
+                    (*last, moved) = (line.clone(), Instant::now());
+                }
+                let time = line[name.len()..].parse::<f64>().ok().filter(|_| *name == "out_time_us=");
+                let goes_on = time.is_none_or(|time| progress((time / 1e6 / duration).clamp(0., 1.)));
+                if moved.elapsed() > STUCK {
+                    is_stuck.store(true, Ordering::Relaxed);
+                }
+                if !goes_on || moved.elapsed() > STUCK {
+                    let _ = child.lock().unwrap().0.kill();
                 }
             }
         });
         let mut complaints = String::new();
         let _ = stderr.read_to_string(&mut complaints);
-        (
-            work.into_iter().map(|w| w.join().unwrap()).collect::<Vec<_>>(),
-            texts.into_iter().map(|t| t.join().unwrap()).collect(),
-            complaints,
-        )
+        (work.into_iter().map(|w| w.join().unwrap()).collect::<Vec<_>>(), complaints)
     });
-    let ended = child.0.wait()?;
-    if !ended.success() {
-        let why = if complaints.contains("Unknown encoder") {
-            "This ffmpeg has no H.264 encoder (libx264)."
-        } else {
-            // The first complaint is the cause, the others follow from it. It starts with the part of ffmpeg, in brackets.
-            let first = complaints.lines().next().unwrap_or("");
-            first.split_once("] ").map_or(first, |(_, why)| why)
-        };
-        return Err(format!("The film could not be converted. {why}").into());
+    if !child.lock().unwrap().0.wait()?.success() {
+        if is_stuck.into_inner() {
+            return Err("ffmpeg got stuck on this film. Version 8.0 does that with some films: try a newer one.".into());
+        }
+        return Err(failure(&complaints));
     }
     let mut renditions = made.into_iter().collect::<Result<Vec<_>, _>>()?;
     let sounds = renditions.split_off(count).into_iter().zip(alone);
     let sounds = sounds.map(|(rendition, mix)| Sound { label: mix.label.clone(), language: mix.language.clone(), rendition }).collect();
-    Ok(Made { renditions, sounds, subtitles })
+    Ok((renditions, sounds))
 }
 
 /// Locks the pieces of one quality or one sound as they come, and writes them into one file.
@@ -336,7 +392,7 @@ fn cover(film: &Path, source: &Source, tone: &str) -> Result<Vec<u8>, Failure> {
     let frame = |time: f64, size: u32, kind: &[&str]| -> Result<Vec<u8>, Failure> {
         let (width, height) = (source.info.width as f64, source.info.height as f64);
         let scale = (size as f64 / width.max(height)).min(1.);
-        let filter = format!("{tone}scale={}:{},setsar=1", (width * scale).round().max(1.), (height * scale).round().max(1.));
+        let filter = format!("scale={}:{},{tone}setsar=1", (width * scale).round().max(1.), (height * scale).round().max(1.));
         let mut command = tool("ffmpeg");
         command.args(["-v", "error", "-ss", &time.to_string(), "-i"]).arg(film);
         command.args(["-map", &format!("0:{}", source.video), "-frames:v", "1", "-vf", &filter]).args(kind).arg("pipe:1");

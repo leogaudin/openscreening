@@ -163,6 +163,11 @@ impl Library {
         Ok(serde_json::from_slice(&fs::read(self.details_file(film))?)?)
     }
 
+    /// Moves within the same disk cost nothing, so a film that will be hosted here is best made in this folder.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     fn vault(&self, film: &Film) -> Result<Vault> {
         Vault::new(&self.secrets.load(&film.id).ok_or(Error::BadKey)?)
     }
@@ -204,6 +209,12 @@ impl Library {
         Ok(film)
     }
 
+    /// Makes sure that the links to films on this computer start with `base`.
+    pub fn settle(&self, base: &str) -> Result<()> {
+        let is_right = |film: &Film| film.place != Place::Here || film.page == format!("{base}/{}", film.slug);
+        if self.films().iter().all(is_right) { Ok(()) } else { self.move_to(base) }
+    }
+
     /// Films on this computer get new links when they go through another relay.
     pub fn move_to(&self, base: &str) -> Result<()> {
         self.edit(|films| {
@@ -234,6 +245,12 @@ impl Library {
             let _ = fs::remove_file(shelf.join(COVER));
         }
         Ok(())
+    }
+
+    /// The whole page of a film that is shown from this computer, and whether anyone may watch it.
+    pub fn page(&self, slug: &str) -> Option<(String, bool)> {
+        let film = self.films().into_iter().find(|f| f.slug == slug && f.place == Place::Here)?;
+        Some((self.prepared(&film).ok()?.page(&film.door(), Some(&film.page)).ok()?, film.kind == Kind::Open))
     }
 
     /// Finds what a viewer asks for. Only films that are shown from this computer are here.
