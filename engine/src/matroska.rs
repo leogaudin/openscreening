@@ -349,9 +349,11 @@ impl Stream {
         if kind == b"none" || self.is_locked || (self.private.is_empty() && kind != b"vp09") {
             return Err(Error::Broken(format!("The picture in this file is {}, which macOS can't read.", self.format())));
         }
+        // After a cut, pictures from before the first whole one can follow it. They need others that are gone, and Apple's
+        // reader would wait for them forever.
         let first = self.blocks.iter().position(|b| b.is_key).unwrap_or(0);
-        let blocks = &self.blocks[first..];
-        let start = blocks.iter().map(|b| b.time).min().unwrap_or(0);
+        let start = self.blocks[first].time;
+        let blocks: Vec<_> = self.blocks[first..].iter().filter(|b| b.time >= start).collect();
         let times: Vec<_> = blocks.iter().map(|b| b.time - start).collect();
         let mut sorted = times.clone();
         sorted.sort();
@@ -368,7 +370,7 @@ impl Stream {
             picture: Some(self.size),
             entry: movie::picture(kind, self.size, &[&head, &self.look]),
             scale: rate,
-            places: self.places().split_off(first),
+            places: blocks.iter().map(|b| (b.at, b.size)).collect(),
             lengths,
             shifts: if late == 0 { vec![] } else { shifts },
             keys: if keys.len() == blocks.len() { vec![] } else { keys },
@@ -698,20 +700,34 @@ fn packed(values: &[(u32, u32)]) -> Vec<u8> {
     (all << (64 - count)).to_be_bytes()[..count.div_ceil(8) as usize].to_vec()
 }
 
-fn ac3(sample: &[u8]) -> Option<Vec<u8>> {
+/// The start of an AC-3 block: rate, size, version, mode, layout and bass.
+fn ac3_head(sample: &[u8]) -> Option<[u32; 6]> {
     let mut b = Bits(sample.strip_prefix(&[0x0B, 0x77])?, 16);
     let (rate, size, id, mode, layout) = (b.take(2)?, b.take(6)?, b.take(5)?, b.take(3)?, b.take(3)?);
     // Levels for mixing come first, for some layouts.
     b.take(if layout & 1 == 1 && layout != 1 { 2 } else { 0 } + if layout & 4 == 4 { 2 } else { 0 } + if layout == 2 { 2 } else { 0 })?;
-    Some(packed(&[(rate, 2), (id, 5), (mode, 3), (layout, 3), (b.take(1)?, 1), (size >> 1, 5), (0, 5)]))
+    Some([rate, size, id, mode, layout, b.take(1)?])
+}
+
+fn ac3(sample: &[u8]) -> Option<Vec<u8>> {
+    let [rate, size, id, mode, layout, bass] = ac3_head(sample)?;
+    Some(packed(&[(rate, 2), (id, 5), (mode, 3), (layout, 3), (bass, 1), (size >> 1, 5), (0, 5)]))
 }
 
 /// Also gives how many samples a block of sound has.
 fn eac3(sample: &[u8]) -> Option<(Vec<u8>, u32)> {
-    let mut b = Bits(sample.strip_prefix(&[0x0B, 0x77])?, 5);
-    let (size, rate) = ((b.take(11)? + 1) * 2, b.take(2)?);
-    let blocks = [1, 2, 3, 6][b.take(2)? as usize];
-    let (layout, bass, id) = (b.take(3)?, b.take(1)?, b.take(5)?);
+    const AC3_SPEEDS: [u32; 19] = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
+    // 7.1 from a Blu-ray starts with a part in the older AC-3. Both have their version at the same place.
+    let (size, rate, blocks, layout, bass, id) = if sample.get(5)? >> 3 <= 10 {
+        let [rate, size, id, _, layout, bass] = ac3_head(sample)?;
+        let speed = *AC3_SPEEDS.get(size as usize / 2)?;
+        let bytes = [speed * 4, (speed * 96_000 / 44_100 + size % 2) * 2, speed * 6];
+        (*bytes.get(rate as usize)?, rate, 6, layout, bass, id)
+    } else {
+        let mut b = Bits(sample.strip_prefix(&[0x0B, 0x77])?, 5);
+        let (size, rate, blocks) = ((b.take(11)? + 1) * 2, b.take(2)?, [1, 2, 3, 6][b.take(2)? as usize]);
+        (size, rate, blocks, b.take(3)?, b.take(1)?, b.take(5)?)
+    };
     // More channels than 5.1 are in a second part.
     let more = sample.get(size as usize..).is_some_and(|rest| rest.starts_with(&[0x0B, 0x77]) && rest.len() > 2 && rest[2] >> 6 == 1);
     let speed = [48_000, 44_100, 32_000, 48_000][rate as usize];

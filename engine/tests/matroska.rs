@@ -128,6 +128,17 @@ fn pictures_stay_in_their_order_and_get_their_true_times() {
 }
 
 #[test]
+fn pictures_from_before_a_cut_are_left_out() {
+    let blocks: Vec<_> = [(80, true), (0, false), (40, false), (160, false), (120, false)]
+        .iter()
+        .map(|(time, key)| simple(1, *time, *key, format!("at {time}").as_bytes()))
+        .collect();
+    let movie = open("before", film(&[element(0x1654AE6B, &picture(&[])), cluster(0, &blocks)])).unwrap();
+    assert_eq!(movie.samples(0), [&b"at 80"[..], b"at 160", b"at 120"]);
+    assert_eq!(movie.table(0, b"stts"), [1, 3, 1000]);
+}
+
+#[test]
 fn sounds_come_out_of_every_kind_of_block() {
     let aac = |number_, more: &[Vec<u8>]| {
         track(
@@ -258,4 +269,19 @@ fn damaged_and_strange_files_are_refused() {
         }
         attempt(&good[..at]);
     }
+}
+
+#[test]
+fn dolby_with_an_older_part_first_is_described_right() {
+    // As on Blu-rays: 1792 bytes of AC-3 with 5.1, then 1280 bytes of E-AC-3 with the two channels in the back.
+    let (first, second) = (b"\x0b\x77\x21\x66\x1e\x30\xe1\xdf\xfc\xf4", b"\x0b\x77\x42\x7f\x3a\x86\xff\xf1\xa0\x0d");
+    let sound = [&first[..], &[0; 1782], second, &[0; 1270]].concat();
+    let about = element(0xE1, &[element(0xB5, &48_000f32.to_be_bytes()), number(0x9F, 8)].concat());
+    let tracks = [picture(&[]), track(2, 2, "A_EAC3", b"", &[about])].concat();
+    let blocks = [simple(1, 0, true, b"picture"), simple(2, 0, true, &sound), simple(2, 32, true, &sound)];
+    let movie = open("dolby", film(&[element(0x1654AE6B, &tracks), cluster(0, &blocks)])).unwrap();
+    assert_eq!(movie.table(1, b"stts"), [1, 2, 1536]);
+    // 768 kbit/s, version 6, 5.1, and one more part with the back channels.
+    let place = movie.movie.windows(4).position(|w| w == b"dec3").unwrap();
+    assert_eq!(movie.movie[place + 4..place + 10], [0x18, 0x00, 0x0C, 0x0F, 0x02, 0x02]);
 }

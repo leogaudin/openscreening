@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import Synchronization
 import UniformTypeIdentifiers
 
 /// Which qualities a film gets: up to 1080p, or up to 4K.
@@ -45,10 +46,13 @@ public struct FilmInfo: Encodable, Sendable {
 public struct Encoder: Sendable {
     public var ladder: Ladder
     public var pieceLength: Double
+    /// After this time without any progress there will be none.
+    public var patience: Duration
 
-    public init(ladder: Ladder = .standard, pieceLength: Double = 4) {
+    public init(ladder: Ladder = .standard, pieceLength: Double = 4, patience: Duration = .seconds(120)) {
         self.ladder = ladder
         self.pieceLength = pieceLength
+        self.patience = patience
     }
 
     public static func inspect(_ url: URL) async throws -> FilmInfo {
@@ -113,15 +117,28 @@ public struct Encoder: Sendable {
         let source = Source(reader: reader, length: try await asset.load(.duration), frame: composition.frameDuration)
         // The readers are only used by the task that gets them.
         nonisolated(unsafe) let (picture, tones) = (video, heard)
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask(executorPreference: Lane()) {
-                try await source.pump(.video, from: picture, to: pictures) { progress(min(1, $0 / max(info.duration, 0.001))) }
+        // No task group: it would wait for a reader that is stuck, and nothing wakes that one up.
+        let (ends, end) = AsyncThrowingStream<Void, any Error>.makeStream()
+        func run(_ work: @escaping @Sendable () async throws -> Void) -> Task<Void, Never> {
+            Task(executorPreference: Lane()) {
+                do { end.yield(try await work()) } catch { end.finish(throwing: error) }
             }
-            for index in tones.indices {
-                group.addTask(executorPreference: Lane()) { try await source.pump(.audio, from: tones[index], to: isInside ? pictures : [alone[index]]) { _ in } }
-            }
-            try await group.waitForAll()
         }
+        var tasks = [run { try await source.pump(.video, from: picture, to: pictures) { progress(min(1, $0 / max(info.duration, 0.001))) } }]
+        for index in tones.indices {
+            tasks.append(run { try await source.pump(.audio, from: tones[index], to: isInside ? pictures : [alone[index]]) { _ in } })
+        }
+        let watch = Task {
+            guard (try? await source.wait(patience)) != nil else { return }
+            end.finish(throwing: EncodeError.failed("macOS got stuck while reading it."))
+        }
+        defer { for task in tasks + [watch] { task.cancel() } }
+        var left = tasks.count
+        for try await _ in ends {
+            left -= 1
+            if left == 0 { break }
+        }
+        try Task.checkCancellation()
         if reader.status == .failed { throw EncodeError.failed(reader.error?.localizedDescription ?? "") }
         var done: [Rendition] = []
         for o in outputs { done.append(try await o.finish()) }
@@ -147,14 +164,22 @@ private final class Source: @unchecked Sendable {
     let reader: AVAssetReader
     let length: CMTime
     let frame: CMTime
+    /// When the last sample came. This clock stops while the Mac sleeps.
+    private let moved = Mutex(SuspendingClock.now)
 
     init(reader: AVAssetReader, length: CMTime, frame: CMTime) { (self.reader, self.length, self.frame) = (reader, length, frame) }
+
+    /// Comes back when no sample came for so long. Apple's reader can wait forever, for example for a sound that it doesn't understand.
+    func wait(_ patience: Duration) async throws {
+        while moved.withLock({ $0.duration(to: .now) }) < patience { try await Task.sleep(for: .seconds(1)) }
+    }
 
     /// `at` hears about 500 steps at most, and not every frame.
     func pump(_ kind: Kind, from: AVAssetReaderOutput, to outputs: [Output], at: @escaping (Double) -> Void) async throws {
         var last: CMSampleBuffer?, told = -1.0
         while let sample = try from.copyNextSampleBuffer() ?? filler(kind, after: last) {
             try Task.checkCancellation()
+            moved.withLock { $0 = .now }
             for o in outputs {
                 let input = (kind == .video ? o.video : o.audio)!
                 while !input.isReadyForMoreMediaData {
