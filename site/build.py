@@ -24,6 +24,7 @@ out = here / "out"
 shutil.rmtree(out, ignore_errors=True)
 shutil.copytree(here / "pictures", out / "pictures")
 shutil.copy(here / "style.css", out)
+shutil.copy(here.parent / "scripts/install.sh", out)
 
 ways = [(given.dmg or given.draft) and ("OpenScreening.dmg", "Download for Mac"), (given.app_store or given.draft) and (given.app_store, "Mac App Store")]
 buttons = "".join(f'<a class="button{" second" * (i > 0)}" href="{link}">{text}</a>' for i, (link, text) in enumerate(filter(None, ways)))

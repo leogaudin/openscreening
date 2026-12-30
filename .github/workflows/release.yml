@@ -1,0 +1,50 @@
+# Puts the command line for Linux on the releases page, for a tag like v0.1.0. scripts/install.sh gets it from there.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux on ${{ matrix.kind }}
+    strategy:
+      matrix:
+        include:
+          - { kind: x86_64, on: ubuntu-latest }
+          - { kind: aarch64, on: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version of the program
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" engine/Cargo.toml
+      - name: Build
+        run: |
+          docker build --target build -t build engine
+          docker run --rm build cat /screening > screening
+          chmod 755 screening
+          ./screening --version
+          cp LICENSE LICENSE.txt
+          tar -czf screening-linux-${{ matrix.kind }}.tar.gz --owner=0 --group=0 screening LICENSE.txt
+      - uses: actions/upload-artifact@v7
+        with: { name: "${{ matrix.kind }}", path: "*.tar.gz" }
+  publish:
+    name: Publish
+    needs: linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { merge-multiple: true }
+      - name: Make the release
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: |
+          sha256sum *.tar.gz > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" *.tar.gz SHA256SUMS --title "OpenScreening ${GITHUB_REF_NAME#v} for Linux" \
+            --notes "Install or update it with \`curl -fsSL https://openscreening.app/install.sh | sh\`. [How to use it](https://github.com/leogaudin/openscreening/blob/$GITHUB_REF_NAME/docs/server.md)"
