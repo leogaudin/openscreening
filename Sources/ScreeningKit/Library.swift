@@ -75,6 +75,13 @@ public struct Shelved: Sendable {
     public var read: @Sendable (Range<Int>) throws -> Data
 }
 
+/// What is needed to make the other qualities of a film.
+public struct Claim: Decodable, Sendable {
+    public var original: Data
+    var master: Data
+    public var details: Details
+}
+
 public enum LibraryError: LocalizedError {
     case noStorage
     public var errorDescription: String? { "Connect the storage of this film first." }
@@ -140,6 +147,21 @@ public final class Library: Sendable {
         defer { plan.steps.forEach { $0.clear() } }
         if let storage { try await storage.run(plan.steps, progress: progress) }
         return try ask("finish", ["change": plan.change])
+    }
+
+    /// Remembers how to find the original of a film, until its other qualities are made.
+    public func promise(_ film: Film, original: Data) throws {
+        let _: Nothing = try Engine.ask("promise", ["library": number, "film": film], original)
+    }
+
+    /// Films that lack qualities.
+    public var promised: [Film] { (try? ask("promised")) ?? [] }
+
+    public func claim(_ film: Film) -> Claim? { try? ask("claim", ["film": film]) }
+
+    /// New qualities join a film, from `folder`. Without any, the film stays as it is.
+    public func grow(_ film: Film, _ more: [Rendition], from folder: URL, on storage: Storage?) async throws {
+        _ = try await change(film, "grow", ["renditions": more, "folder": folder.path], on: storage)
     }
 
     /// Writes a new page for a film that is already online. The video files stay as they are.

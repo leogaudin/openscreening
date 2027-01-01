@@ -53,6 +53,8 @@ public struct Details: Codable, Sendable, Equatable {
     public var sounds: [Sound] = []
     public var chapters: [Chapter] = []
     public var downloads: [Download] = []
+    /// Other qualities are still being made.
+    public var growing = false
 }
 
 /// Sound with a file of its own.
@@ -87,6 +89,11 @@ public struct Rendition: Codable, Sendable, Equatable {
     /// The start of the MP4 file. Players need it before any piece, so it travels with the details.
     public var header: Data
     public var pieces: [Piece]
+    /// Of the file, for its encryption. Without it, its place in the list counts.
+    var number: Int?
+    /// The film's own picture, as it is.
+    var original: Bool?
+    var hdr: Bool?
 }
 
 /// A file that viewers can save.
@@ -124,21 +131,32 @@ public struct Studio: Sendable {
     public static func newKey() throws -> Data { try Engine.bytes("newMaster") }
 
     /// Converts and encrypts a film into `folder`. Nothing is uploaded yet. `named` puts the title in the address, which
-    /// everybody who sees the link or the storage can read.
+    /// everybody who sees the link or the storage can read. `keeps` says whether the film's own picture stays as it is, if it can:
+    /// then `grow` makes the other qualities later.
     public func prepare(_ original: Original, title: String, by: String = "", note: String = "", posterAt: Double? = nil,
-                        asksForNotes: Bool = false, named: Bool = false, into folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Prepared {
+                        asksForNotes: Bool = false, named: Bool = false, keeps: Bool = false, into folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> Prepared {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let master = try Self.newKey(), (film, info) = (original.film, original.info)
-        let made = try await encoder.encode(film, sounds: original.sounds, into: folder, master: master, progress: progress)
+        var made: Encoder.Made?
+        if keeps, original.way != .convert { made = try await encoder.keep(original, into: folder, master: master, progress: progress) }
+        let growing = try made != nil && !original.beside().isEmpty
+        let done = if let made { made } else { try await encoder.encode(film, sounds: original.sounds, into: folder, master: master, progress: progress) }
         var cover = posterAt
         if cover == nil { cover = await Self.goodCover(film, duration: info.duration) }
         let details = Details(
             title: title, by: by, note: note, duration: info.duration, width: info.width, height: info.height, frameRate: info.frameRate,
-            asksForNotes: asksForNotes, poster: try await Self.poster(film, at: cover ?? 0), captions: original.captions, renditions: made.renditions,
-            sounds: made.sounds, chapters: original.chapters)
+            asksForNotes: asksForNotes, poster: try await Self.poster(film, at: cover ?? 0), captions: original.captions, renditions: done.renditions,
+            sounds: done.sounds, chapters: original.chapters, growing: growing)
         var ready = Prepared(slug: try Engine.ask("slug", ["title": named ? title : ""]), folder: folder, master: master, details: details)
         ready.details = try Engine.ask("lockCaptions", ["film": ready])
         return ready
+    }
+
+    /// Makes the other qualities of a film that is shown with its own picture.
+    public func grow(_ original: Original, _ claim: Claim, into folder: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [Rendition] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (shown, first) = (claim.details.renditions[0], claim.details.renditions.count + claim.details.sounds.count)
+        return try await encoder.grow(original.film, original.beside(), like: shown.pieces, first: first, into: folder, master: claim.master, progress: progress)
     }
 
     /// Puts a film in a storage. Files that arrived in an earlier try are not sent again.

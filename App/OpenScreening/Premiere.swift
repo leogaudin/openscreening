@@ -23,7 +23,7 @@ struct Premiere: View {
             .frame(maxWidth: 620, maxHeight: 350)
             Group {
                 switch cinema.job {
-                case .converting: working("Converting", "On this Mac's video chip")
+                case .converting: draft.keeps ? working("Preparing", "The picture stays as it is") : working("Converting", "On this Mac's video chip")
                 case .uploading: working("Uploading", "Locked before it leaves this Mac")
                 case .done(let film): done(film)
                 case .failed(let why): failed(why)
@@ -59,31 +59,44 @@ struct Premiere: View {
     }
 
     private func done(_ film: Film) -> some View {
-        VStack(spacing: 18) {
+        let link = cinema.library.link(film)
+        return VStack(spacing: 20) {
             VStack(spacing: 6) {
                 Text("Your film is showing").font(.system(size: 30, weight: .bold)).tracking(-0.7)
+                Text(whoCanWatch).foregroundStyle(Palette.quiet)
+                if let later { Text(later).foregroundStyle(Palette.quiet) }
                 if film.place == .mac { Text("It plays from this Mac: keep the Mac awake and the app open. You can close the window.").foregroundStyle(Palette.quiet) }
             }
-            row("link", cinema.library.link(film).absoluteString, "Copy link", large: true)
-            if case .password = draft.access { row("lock", draft.password, "Copy password") }
             HStack(spacing: 10) {
-                Link(destination: cinema.library.link(film)) { Text("Open the page") }.buttonStyle(Secondary())
-                Button(copied == "embed" ? "Copied" : "Copy embed code") { copy(cinema.embedCode(film), "embed") }.buttonStyle(Secondary())
+                Button(copied == "link" ? "Copied" : "Copy link") { copy(link.absoluteString, "link") }.buttonStyle(Primary())
+                ShareLink(item: link, subject: Text(film.title)) { Label("Share", systemImage: "square.and.arrow.up") }.buttonStyle(Secondary())
+                Link(destination: link) { Text("Open the page") }.buttonStyle(Secondary())
                 Button("Done") { cinema.close() }.buttonStyle(Secondary())
             }
+            if case .password = draft.access { password }
         }
     }
 
-    private func row(_ icon: String, _ text: String, _ action: String, large: Bool = false) -> some View {
+    /// What is still to come.
+    private var later: String? {
+        guard case .done(let film) = cinema.job, let growth = cinema.growth, growth.film == film.id else { return nil }
+        let time = growth.left.map { "in about \(Duration.seconds(max(60, $0)).formatted(.units(allowed: [.hours, .minutes], width: .wide)))" } ?? "later"
+        return draft.original.isForNewDevices ? "It plays on most devices now, and on all of them \(time)." : "It plays now. Smaller versions for slow connections come \(time)."
+    }
+
+    private var whoCanWatch: String {
+        switch draft.access {
+        case .link: "Anyone with the link can watch."
+        case .password: "Viewers need the link and the password."
+        case .open: "Anyone can watch."
+        }
+    }
+
+    private var password: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).foregroundStyle(Palette.quiet)
-            Text(text).font(.system(size: 14)).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-            Spacer(minLength: 8)
-            if large {
-                Button(copied == text ? "Copied" : action) { copy(text, text) }.buttonStyle(Primary())
-            } else {
-                Button(copied == text ? "Copied" : action) { copy(text, text) }.buttonStyle(Secondary())
-            }
+            Image(systemName: "lock").foregroundStyle(Palette.quiet)
+            Text(draft.password).font(.system(size: 14)).textSelection(.enabled)
+            Button(copied == "password" ? "Copied" : "Copy password") { copy(draft.password, "password") }.buttonStyle(Secondary())
         }
         .padding(.leading, 16).padding(6)
         .background(Palette.panel, in: .capsule).overlay(Capsule().stroke(Palette.hairline))

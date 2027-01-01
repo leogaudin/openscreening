@@ -31,7 +31,7 @@ struct Composer: View {
                         HStack {
                             Text(facts(current)).font(.system(size: 12)).foregroundStyle(Palette.quiet)
                             Spacer()
-                            if current.info.size > 1080 {
+                            if current.info.size > 1080, !current.keeps {
                                 Toggle("Offer 4K", isOn: draft.isUltra).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)).tint(Palette.bulb)
                             }
                         }
@@ -61,6 +61,17 @@ struct Composer: View {
                             } else if !current.original.missing.isEmpty {
                                 Text("This film also has sound in \(current.original.missing.formatted()), which macOS can't read. It stays out.")
                                     .font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                            }
+                            if current.original.way == .heavy {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("Picture").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.quiet)
+                                    Choice(options: [(false, "Smooth for everyone"), (true, "Original quality")], selection: draft.isUntouched)
+                                    Text(current.isUntouched ? "Viewers need a fast connection, about \(current.original.bitrate * 3 / 2_000_000) Mbit/s." + (current.place == .mac ? " It uses up your credit faster." : "")
+                                         : "This film is very large. It is converted first, which takes a while.")
+                                        .font(.system(size: 12)).foregroundStyle(Palette.quiet)
+                                }
+                            } else if current.original.way == .convert {
+                                Text("Browsers can't play this kind of picture, so it is converted first. That takes a while.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
                             }
                             tracks("Captions", current.original.captions.map(\.label), remove: { cinema.draft?.original.captions.remove(at: $0) }, add: { isAddingCaptions = true })
                             Toggle(isOn: draft.asksForNotes) {
@@ -118,7 +129,7 @@ struct Composer: View {
 
     private func facts(_ d: Draft) -> String {
         "\(clock(d.info.duration)) · \(d.info.width) × \(d.info.height) · \(Int(d.info.frameRate.rounded())) frames/s" + (d.info.hasAudio ? "" : " · no sound") + (d.original.chapters.isEmpty ? "" : " · \(d.original.chapters.count) chapters")
-            + " · about \(d.ladder.bytes(for: d.info).fileSize)" + (d.place == .mac ? "" : " online")
+            + " · about \(d.bytes.fileSize)" + (d.place == .mac ? "" : " online")
     }
 
     /// The languages that viewers can choose. A click takes one away.

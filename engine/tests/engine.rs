@@ -310,6 +310,19 @@ fn a_film_is_cut_without_converting_it() {
         let start = open.windows(4).position(|w| w == b"mdat").unwrap() + 4;
         open[start..].chunks(7).map(|p| (p[4] >> 1, p[6])).collect()
     };
+    // Apple's writer starts later.
+    let times = |splicer: Splicer| -> Vec<f64> {
+        let mut splicer = splicer;
+        let mut late = film.clone();
+        let at = late.windows(4).position(|w| w == b"tfdt").unwrap() + 8;
+        late[at..at + 4].copy_from_slice(&500u32.to_be_bytes());
+        splicer.push(&late).unwrap();
+        splicer.finish().unwrap().pieces.iter().map(|p| p.duration).collect()
+    };
+    let another = || Splicer::new(&folder.0.join("another.bin"), (1280, 720), 4., 0, false, Vault::default()).unwrap();
+    assert_eq!(times(another().from_zero().like(vec![6.])), [6., 3.]);
+    assert_eq!(times(another().from_zero().like(vec![])), [9.]);
+
     // The key picture is there twice: hidden at the end of one piece, and as one that needs nothing at the start of the next.
     assert_eq!(kinds(0), [(19, 0), (1, 1), (1, 2), (1, 3), (21, 6), (8, 4), (9, 5)]);
     assert_eq!(kinds(1), [(18, 6), (1, 7), (1, 8)]);

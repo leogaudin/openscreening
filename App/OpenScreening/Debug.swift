@@ -12,6 +12,7 @@ import SwiftUI
 ///                   -debugAccount <key> to change to the account of another Mac
 ///                   -debugShop apple for the version from the App Store
 ///                   -debugSite <address> where version.json says which version is the newest
+///                   -debugGrow YES to wait until the film has all its versions
 ///                   -debugStay YES to close the window afterwards and keep running
 ///                   -debugUnseen YES to draw in a window that never opens: the only way while the screen is locked
 ///
@@ -68,6 +69,7 @@ enum Debug {
             await cinema.open(URL(fileURLWithPath: film))
             cinema.draft?.title = defaults.string(forKey: "debugTitle") ?? cinema.draft?.title ?? ""
             cinema.draft?.by = defaults.string(forKey: "debugBy") ?? ""
+            cinema.draft?.isUntouched = defaults.bool(forKey: "debugUntouched")
         }
         // With a film from the Finder: open -a OpenScreening.app film.mkv --args -debugStage opened …
         while stage == "opened", cinema.draft == nil, cinema.message == nil { try? await Task.sleep(for: .milliseconds(100)) }
@@ -97,6 +99,11 @@ enum Debug {
             default: text = "stopped " + (cinema.message ?? "without a reason")
             }
             try? text.write(to: temporary.appending(path: "debug-result.txt"), atomically: true, encoding: .utf8)
+            if defaults.bool(forKey: "debugGrow") {
+                try? await Task.sleep(for: .seconds(1))
+                while !cinema.library.promised.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+                try? (text + "\ngrown").write(to: temporary.appending(path: "debug-result.txt"), atomically: true, encoding: .utf8)
+            }
             if defaults.bool(forKey: "debugStay") {
                 cinema.close()
                 return NSApp.windows.filter(\.isVisible).forEach { $0.close() }

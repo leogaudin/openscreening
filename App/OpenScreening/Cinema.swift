@@ -15,10 +15,14 @@ struct Draft {
     var posterAt: Double
     var poster: NSImage?
     var isUltra = false
+    /// For a film that needs a fast connection as it is: whether it stays like that.
+    var isUntouched = false
     var asksForNotes = false
 
     var info: FilmInfo { original.info }
     var ladder: Ladder { isUltra ? .ultra : .standard }
+    var keeps: Bool { original.way == .keep || original.way == .heavy && isUntouched }
+    var bytes: Int { keeps ? original.ownBytes : ladder.bytes(for: info) }
 
     var access: Access {
         switch kind {
@@ -38,6 +42,16 @@ struct Draft {
         let a = ["ba", "be", "bo", "da", "de", "do", "fa", "fe", "fo", "ga", "go", "ka", "ke", "ko", "la", "le", "lo", "ma", "me", "mo", "na", "ne", "no", "pa", "pe", "po", "ra", "re", "ro", "sa", "se", "so", "ta", "te", "to"]
         return a.flatMap { x in a.filter { $0 != x }.map { x + $0 } }
     }()
+}
+
+/// Versions of a film that are being made while it is shown already.
+struct Growth: Equatable {
+    var film: UUID
+    var share = 0.0
+    var began = Date()
+
+    /// Nothing until that can be said.
+    var left: TimeInterval? { share > 0.02 ? -began.timeIntervalSinceNow / share * (1 - share) : nil }
 }
 
 enum Job: Equatable {
@@ -134,6 +148,9 @@ final class Cinema {
     /// Converted but not fully uploaded yet.
     private var converted: Prepared?
     private var posters: [UUID: NSImage] = [:]
+    private(set) var growth: Growth?
+    private var growing: Task<Void, Never>?
+    private var making: (film: UUID, work: Task<[Rendition], any Error>)?
 
     // Films shown from this Mac.
     var account: RelayAccount?
@@ -215,7 +232,7 @@ final class Cinema {
                 try Self.checkRoom(for: draft)
                 let ready = try await Studio(encoder: Encoder(ladder: draft.ladder)).prepare(
                     draft.original, title: draft.title, by: draft.by, note: draft.note, posterAt: draft.posterAt,
-                    asksForNotes: draft.asksForNotes, named: draft.kind == .open, into: folder
+                    asksForNotes: draft.asksForNotes, named: draft.kind == .open, keeps: draft.keeps, into: folder
                 ) { share in Task { @MainActor in if case .converting = self.job { self.job = .converting(share) } } }
                 converted = ready
                 try await deliver(ready, draft)
@@ -253,9 +270,64 @@ final class Cinema {
             }
             film = try library.add(ready, access: draft.access, page: storage.link(ready.slug))
         }
+        if ready.details.growing {
+            try library.promise(film, original: (try? draft.original.file.bookmarkData(options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess])) ?? Data())
+        }
         forgetConverted()
         job = .done(film)
         reload()
+        keepGrowing()
+    }
+
+    // MARK: More versions of a film that is shown already
+
+    /// Makes the versions that films still lack, one film after the other, also those from before the app was closed.
+    func keepGrowing() {
+        guard growing == nil else { return }
+        growing = Task {
+            defer { growing = nil }
+            var tried: [UUID: Int] = [:]
+            while let film = library.promised.first(where: { tried[$0.id, default: 0] < 2 }) {
+                tried[film.id, default: 0] += 1
+                let isLast = tried[film.id] == 2
+                do { try await grow(film) } catch where isLast && !(error is Missing) {
+                    // It stays as it is, and the next start would fail too.
+                    try? await library.grow(film, [], from: .temporaryDirectory, on: storage)
+                } catch {
+                    // The encoder gives up now and then while the Mac is short of memory.
+                    try? await Task.sleep(for: .seconds(20))
+                }
+                growth = nil
+                reload()
+            }
+        }
+    }
+
+    /// The original is gone, perhaps with its disk.
+    private struct Missing: Error {}
+
+    private func grow(_ film: Film) async throws {
+        guard let claim = library.claim(film) else { return }
+        var isOld = false
+        guard film.place == .mac || storage != nil, let file = try? URL(resolvingBookmarkData: claim.original, options: [.withSecurityScope, .withoutUI, .withoutMounting], bookmarkDataIsStale: &isOld),
+              file.startAccessingSecurityScopedResource() else { throw Missing() }
+        defer { file.stopAccessingSecurityScopedResource() }
+        guard FileManager.default.isReadableFile(atPath: file.path) else { throw Missing() }
+        let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Making versions of a film for other devices"), folder = Self.workFolder()
+        defer {
+            ProcessInfo.processInfo.endActivity(awake)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        growth = Growth(film: film.id)
+        let original = try await Original(file, helper: Self.workFolder())
+        defer { original.close() }
+        let work = Task {
+            try await Studio().grow(original, claim, into: folder) { share in Task { @MainActor in if self.growth?.film == film.id { self.growth?.share = share } } }
+        }
+        making = (film.id, work)
+        defer { making = nil }
+        let more = try await work.value
+        try await library.grow(film, more, from: folder, on: storage)
     }
 
     private func stopped(by error: Error) {
@@ -273,7 +345,7 @@ final class Cinema {
 
     struct NoRoom: LocalizedError {
         var needed: Int
-        var errorDescription: String? { "Converting this film needs \(needed.formatted(.byteCount(style: .file))) of free space on this Mac." }
+        var errorDescription: String? { "Preparing this film needs \(needed.formatted(.byteCount(style: .file))) of free space on this Mac." }
     }
 
     private static let workPrefix = "screening-"
@@ -281,7 +353,7 @@ final class Cinema {
 
     static func checkRoom(for draft: Draft) throws {
         // A little more than the estimate, and enough left for the Mac itself.
-        let needed = draft.ladder.bytes(for: draft.info) * 5 / 4 + 2_000_000_000
+        let needed = draft.bytes * 5 / 4 + 2_000_000_000
         let free = try URL.temporaryDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? .max
         if free < needed { throw NoRoom(needed: needed) }
     }
@@ -348,6 +420,7 @@ final class Cinema {
     func remove(_ film: Film) async {
         do {
             try await library.remove(film, from: storage)
+            if making?.film == film.id { making?.work.cancel() }
             reload()
         } catch LibraryError.noStorage {
             sheet = .storage

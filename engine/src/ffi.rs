@@ -6,7 +6,9 @@ use crate::film::{self, Access, Details, Piece, Prepared, Rendition};
 use crate::ladder::{self, FilmInfo};
 use crate::library::{Film, Library, Plan, Secrets};
 use crate::notes::{self, Note};
+use crate::original::{self, Codec, Picture};
 use crate::relay::{self, Question};
+use crate::splice::Splicer;
 use crate::storage::{self, Storage};
 use crate::tracks::{self, Chapter, Cue, Track};
 use crate::vault::Vault;
@@ -42,6 +44,41 @@ enum Call {
     Bytes {
         film: FilmInfo,
         ultra: bool,
+    },
+    /// Whether a film's own picture can stay. With the box for the decoder next to it.
+    Way {
+        film: FilmInfo,
+        codec: Codec,
+        is_plain: bool,
+        bitrate: u64,
+    },
+    /// What to make besides the film's own picture.
+    Beside {
+        film: FilmInfo,
+        codec: Codec,
+        bitrate: u64,
+    },
+    /// Starts a file with the film's own picture. The answer is its number for the next two.
+    Splicer {
+        file: PathBuf,
+        width: u32,
+        height: u32,
+        length: f64,
+        number: u32,
+        is_hdr: bool,
+        /// Where the film's own picture is cut, for a converted one.
+        ends: Option<Vec<f64>>,
+        #[serde(with = "bytes")]
+        master: Key,
+    },
+    /// With the next bytes of the picture, as an MP4 file in fragments.
+    Splice {
+        splicer: u32,
+    },
+    /// Ends the file. Nothing when the work was given up.
+    Spliced {
+        splicer: u32,
+        is_whole: bool,
     },
     Rendition {
         file: String,
@@ -126,6 +163,25 @@ enum Call {
         file: String,
         start: u64,
         end: u64,
+    },
+    /// Other qualities will come. With what the app needs to find the original again.
+    Promise {
+        library: u32,
+        film: Film,
+    },
+    Promised {
+        library: u32,
+    },
+    /// What is needed to make the other qualities of a film.
+    Claim {
+        library: u32,
+        film: Film,
+    },
+    Grow {
+        library: u32,
+        id: String,
+        renditions: Vec<Rendition>,
+        folder: PathBuf,
     },
     OpenFor {
         library: u32,
@@ -244,6 +300,7 @@ impl TryFrom<Parts> for Prepared {
 }
 
 static LIBRARIES: LazyLock<Mutex<HashMap<u32, Arc<Library>>>> = LazyLock::new(Mutex::default);
+static SPLICERS: LazyLock<Mutex<HashMap<u32, Splicer>>> = LazyLock::new(Mutex::default);
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
 fn library(id: u32) -> Result<Arc<Library>> {
@@ -267,6 +324,26 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         Call::FrameSize { width, height } => json(ladder::size(width, height)),
         Call::Outputs { film, ultra } => json(ladder::outputs(&film, ultra)),
         Call::Bytes { film, ultra } => json(ladder::bytes(&film, ultra)),
+        Call::Way { film, codec, is_plain, bitrate } => json(Picture::new(codec, blob, is_plain, bitrate).way(&film)),
+        Call::Beside { film, codec, bitrate } => json(original::beside(&film, codec, bitrate)),
+        Call::Splicer { file, width, height, length, number, is_hdr, ends, master } => {
+            let splicer = Splicer::new(&file, (width, height), length, number, is_hdr, Vault::new(&master)?)?.from_zero();
+            let splicer = if let Some(ends) = ends { splicer.like(ends) } else { splicer };
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            SPLICERS.lock().unwrap().insert(id, splicer);
+            json(id)
+        }
+        Call::Splice { splicer: id } => {
+            // Others go on in the meantime.
+            let mut splicer = SPLICERS.lock().unwrap().remove(&id).ok_or(Error::Unknown)?;
+            splicer.push(blob)?;
+            SPLICERS.lock().unwrap().insert(id, splicer);
+            json(())
+        }
+        Call::Spliced { splicer, is_whole } => {
+            let splicer = SPLICERS.lock().unwrap().remove(&splicer);
+            json(splicer.filter(|_| is_whole).map(Splicer::finish).transpose()?)
+        }
         Call::Rendition { file, width, height, audio, pieces } => json(Rendition::new(file, width, height, blob.to_vec(), audio, pieces)),
         Call::CoverTimes { duration } => json(film::cover_times(duration)),
         Call::Appeal => json(film::appeal(blob)),
@@ -297,6 +374,13 @@ fn answer(request: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
         Call::Details { library: l, film } => json(library(l)?.details(&film)?),
         Call::Find { library: l, slug, file } => json(library(l)?.find(&file, &slug).map(|shelved| shelved.size)),
         Call::Read { library: l, slug, file, start, end } => library(l)?.find(&file, &slug).ok_or(Error::Unknown)?.read(start..end),
+        Call::Promise { library: id, film } => json(library(id)?.promise(&film, blob)?),
+        Call::Promised { library: id } => json(library(id)?.promised()),
+        Call::Claim { library: id, film } => json(library(id)?.claim(&film).map(|claim| {
+            let bytes = |data: &[u8]| base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data);
+            serde_json::json!({ "original": bytes(&claim.original), "master": bytes(&claim.ready.vault.master), "details": claim.ready.details })
+        })),
+        Call::Grow { library: id, id: film, renditions, folder } => plan(library(id)?.grow(&film, renditions, &folder)?),
         Call::OpenFor { library: l, id, access } => plan(library(l)?.open_for(&id, &access)?),
         Call::Offer { library: l, id, file } => plan(library(l)?.offer(&id, &file)?),
         Call::Withdraw { library: l, id, download } => plan(library(l)?.withdraw(&id, &download)?),

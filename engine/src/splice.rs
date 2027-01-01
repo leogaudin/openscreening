@@ -38,6 +38,10 @@ pub struct Splicer {
     out: File,
     made: Rendition,
     length: f64,
+    /// Where the pieces of another quality end, if this one has to be cut like it. Seconds.
+    ends: Option<Vec<f64>>,
+    /// Ticks to take off every time, once the first picture has said how many.
+    early: Option<Option<i64>>,
     rest: Vec<u8>,
     track: Option<Track>,
     /// The next piece, and the pictures since the last key picture.
@@ -63,7 +67,18 @@ impl Splicer {
     pub fn new(file: &Path, size: (u32, u32), length: f64, number: u32, is_hdr: bool, vault: Vault) -> Result<Self> {
         let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let made = Rendition { number: Some(number), original: true, hdr: is_hdr, ..Rendition::new(name, size.0, size.1, vec![], false, vec![]) };
-        Ok(Self { vault, out: File::create(file)?, made, length, rest: vec![], track: None, piece: vec![], group: vec![] })
+        Ok(Self { vault, out: File::create(file)?, made, length, ends: None, early: None, rest: vec![], track: None, piece: vec![], group: vec![] })
+    }
+
+    /// For a converted picture that joins a film with its own: browsers change between the two only where both are cut.
+    pub fn like(mut self, ends: Vec<f64>) -> Self {
+        (self.ends, self.made.original) = (Some(ends), false);
+        self
+    }
+
+    /// The film starts with its first picture. Apple's writer gives that one another time, and doesn't say which.
+    pub fn from_zero(self) -> Self {
+        Self { early: Some(None), ..self }
     }
 
     /// Takes the next bytes of an MP4 file in fragments with nothing but the picture, however they are cut.
@@ -110,7 +125,10 @@ impl Splicer {
         Ok(Rendition { number, original, hdr, ..Rendition::new(file, width, height, header, false, pieces) })
     }
 
-    fn add(&mut self, sample: Sample) -> Result<()> {
+    fn add(&mut self, mut sample: Sample) -> Result<()> {
+        if let Some(early) = &mut self.early {
+            sample.time -= *early.get_or_insert(sample.time);
+        }
         if sample.is_key {
             self.close_group()?;
         }
@@ -136,7 +154,10 @@ impl Splicer {
         let is_start = is_hevc || parts(&key.data, prefix).any(|(head, _)| head & 0x1F == IDR);
         if let Some(first) = self.piece.first() {
             let length = self.length / if self.made.pieces.len() < 4 { 2. } else { 1. };
-            let is_due = self.seconds(key.time - first.time) + 0.01 >= length;
+            let is_due = match &self.ends {
+                Some(ends) => ends.get(self.made.pieces.len()).is_some_and(|end| self.seconds(key.time) + 0.03 >= *end),
+                None => self.seconds(key.time - first.time) + 0.01 >= length,
+            };
             if !is_due || !is_start || !(early.is_empty() || is_hevc) {
                 key.is_key = is_start && early.is_empty();
                 self.piece.push(key);

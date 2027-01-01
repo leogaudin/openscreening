@@ -60,7 +60,7 @@ struct OpenScreeningApp: App {
                 switch opened {
                 case .success(let cinema):
                     ContentView(cinema: cinema).onAppear { appeared(cinema) }
-                        .task { cinema.keepShowing(); await cinema.redeemOpenPurchases() }
+                        .task { cinema.keepShowing(); cinema.keepGrowing(); await cinema.redeemOpenPurchases() }
                 case .failure(let error):
                     ContentUnavailableView("The library could not be read", systemImage: "film", description: Text(error.localizedDescription))
                 }

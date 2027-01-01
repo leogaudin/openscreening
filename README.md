@@ -14,7 +14,7 @@
 
 </div>
 
-Drop a film on the app and get a link to share. Your Mac converts the film and encrypts it. The link opens a page that
+Drop a film on the app and get a link to share. Your Mac encrypts the film, and converts it only if browsers can't play it as it is. The link opens a page that
 plays it in any current browser.
 
 - **Nothing to set up.** The film stays on your Mac and goes from there to your viewers, as long as the Mac is awake.
@@ -48,7 +48,8 @@ plays it in any current browser.
 The app opens MP4, MOV, MKV and WebM. Some sound in MKV files stays out because macOS can't read it: DTS, Dolby TrueHD,
 Vorbis and PCM. AV1 films need an M3 or newer. The command line has no such limits, because it uses ffmpeg.
 
-A minute of 1080p film takes about 90 MB, all qualities included.
+H.264 and HEVC films keep their own picture, and are ready to watch within minutes. Smaller versions for slow connections follow in
+the background. Everything else is converted first: a minute of 1080p film then takes about 90 MB, all qualities included.
 
 ## Build it
 

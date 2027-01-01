@@ -282,6 +282,14 @@ impl Stream {
                 ));
             }
         }
+        // Dolby Vision with colours that only Dolby's decoders know: without this, they look wrong. The other kinds work without.
+        let dolby = Children(data)
+            .filter(|(id, _)| *id == 0x41E4)
+            .map(|(_, e)| e)
+            .filter(|e| child(e, 0x41E7).map(number) == Some(u32::from_be_bytes(*b"dvcC") as u64));
+        if let Some(about) = dolby.filter_map(|e| child(e, 0x41ED)).find(|about| about.get(4).is_some_and(|b| b >> 4 == 0)) {
+            look.extend(atom(b"dvcC", &[about]));
+        }
         Self {
             number: get(0xD7).map_or(0, number),
             kind: get(0x83).map_or(0, number),

@@ -94,6 +94,25 @@ private func note(at second: Int) throws -> CMSampleBuffer {
     return sample!
 }
 
+extension Library {
+    /// The way of the app: shown first, then finished.
+    fileprivate func grows(_ ready: Prepared, _ original: Original, _ folder: URL, _ check: ([Rendition]) async throws -> Void) async throws {
+        let film = try host(ready, access: .link, page: URL(string: "https://relay.test/mac/\(ready.slug)")!)
+        try promise(film, original: Data("here".utf8))
+        let waiting = try #require(promised.first), claim = try #require(self.claim(waiting))
+        #expect(claim.original == Data("here".utf8) && claim.master == ready.master)
+        let work = folder.appending(path: "more")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        // Enough for a smaller version, whatever this Mac's encoder made of the test film.
+        let more = try await Studio().encoder.grow(original.film, [.init(size: 360, width: 640, height: 360, bitrate: 800_000)],
+                                                   like: claim.details.renditions[0].pieces, first: 2, into: work, master: claim.master)
+        for r in more { try FileManager.default.copyItem(at: work.appending(path: r.file), to: folder.appending(path: r.file)) }
+        try await check(more)
+        try await grow(film, more, from: work, on: nil)
+        #expect(promised.isEmpty && find(more[0].file, of: ready.slug) != nil)
+    }
+}
+
 @Suite(.serialized, .timeLimit(.minutes(2))) struct FilmTests {
     @Test func aConvertedFilmOpensAgainAndHidesEverything() async throws {
         let source = try await clip(seconds: 13)
@@ -197,6 +216,49 @@ private func note(at second: Int) throws -> CMSampleBuffer {
         #expect(ready.details.renditions.allSatisfy { abs($0.pieces.reduce(0) { $0 + $1.duration } - 8) < 0.1 })
         film.close()
         #expect(!FileManager.default.fileExists(atPath: film.film.path) && FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// The film's own picture comes back untouched, and the smaller version is cut at the same moments.
+    @Test func aFilmKeepsItsPictureAndGrows() async throws {
+        let source = try await clip(seconds: 13, width: 1280, height: 720), folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: source); try? FileManager.default.removeItem(at: folder) }
+        let original = try await Original(source)
+        #expect(original.way == .keep && !original.isForNewDevices)
+        let ready = try await Studio().prepare(original, title: "As it is", keeps: true, into: folder), own = ready.details.renditions[0]
+        #expect(ready.details.renditions.count == 1 && own.original == true && own.number == 0 && own.codecs.hasPrefix("avc1.") && !own.codecs.contains("mp4a"))
+        #expect(ready.details.sounds.map(\.rendition.number) == [1])
+        #expect(abs(own.pieces.reduce(0) { $0 + $1.duration } - 13) < 0.1)
+        #expect(ready.details.growing == (try !original.beside().isEmpty))
+
+        func film(_ r: Rendition) throws -> URL {
+            let stored = try Data(contentsOf: folder.appending(path: r.file)), opener = Opener(master: ready.master)
+            var film = r.header
+            for (i, p) in r.pieces.enumerated() { film += opener.piece(stored[p.offset..<(p.offset + p.length)], rendition: r.number!, piece: i) }
+            let file = folder.appending(path: r.file + ".mp4")
+            try film.write(to: file)
+            return file
+        }
+        func pictures(_ film: URL) async throws -> [(time: Double, data: Data)] {
+            let asset = AVURLAsset(url: film), reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: try await asset.loadTracks(withMediaType: .video)[0], outputSettings: nil)
+            reader.add(output)
+            reader.startReading()
+            var found: [(time: Double, data: Data)] = []
+            while let sample = output.copyNextSampleBuffer() { if let data = try sample.dataBuffer?.dataBytes() { found.append((sample.presentationTimeStamp.seconds, data)) } }
+            return found
+        }
+        let (before, after) = (try await pictures(source), try await pictures(film(own)))
+        #expect(before.count == after.count && zip(before, after).allSatisfy { abs($0.time - $1.time) < 0.002 && $0.data == $1.data })
+
+        let secrets = ShortMemory(), library = try Library(folder: folder.appending(path: "library"), secrets: secrets)
+        try await library.grows(ready, original, folder) { more in
+            #expect(more.map(\.number) == more.indices.map { $0 + 2 })
+            for r in more {
+                #expect(r.pieces.count == own.pieces.count && zip(r.pieces, own.pieces).allSatisfy { abs($0.duration - $1.duration) < 0.04 }, "\(r.pieces) \(own.pieces)")
+                let info = try await Encoder.inspect(film(r))
+                #expect(!info.hasAudio && abs(info.duration - 13) < 0.1)
+            }
+        }
     }
 
     @Test func aSilentFilmWorks() async throws {

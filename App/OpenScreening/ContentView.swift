@@ -174,7 +174,7 @@ struct DropScreen: View {
             .scaleEffect(isTargeted ? 1.015 : 1)
             .animation(.smooth, value: isTargeted)
             HStack(spacing: 30) {
-                step("film", "Converted on this Mac")
+                step("film", "Ready in minutes")
                 step("lock", "Locked before it leaves")
                 if staysHere { step("play.circle", "Plays in any browser") } else { step("externaldrive.badge.icloud", "Stored where you decide") }
             }
@@ -236,7 +236,9 @@ struct FilmCard: View {
                             Text(film.kind.name)
                             Text("·")
                             Text(film.bytes.fileSize)
-                            if film.place == .mac { Text("on this Mac") }
+                            if let growth = cinema.growth, growth.film == film.id {
+                                Text("· more versions, \(growth.share, format: .percent.precision(.fractionLength(0)))")
+                            } else if film.place == .mac { Text("on this Mac") }
                         }
                     }
                     .font(.system(size: 12)).foregroundStyle(Palette.quiet)
@@ -247,6 +249,7 @@ struct FilmCard: View {
         .animation(.easeOut(duration: 0.15), value: isHovered)
         .contextMenu {
             Button("Copy Link", action: copy)
+            ShareLink("Share…", item: cinema.library.link(film), subject: Text(film.title))
             Button("Copy Embed Code") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(cinema.embedCode(film), forType: .string)
