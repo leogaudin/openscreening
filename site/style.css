@@ -34,6 +34,8 @@ img { display: block; max-width: 100%; height: auto }
 .hall nav a:hover { text-decoration: underline }
 .hall nav .home { display: flex; align-items: center; gap: 10px; margin-right: auto; font-weight: 650 }
 .hall .words { display: grid; justify-items: center; gap: 20px; padding: clamp(28px, 5vw, 64px) 20px clamp(36px, 4vw, 56px) }
+.hall h1 { font-size: clamp(36px, 5.6vw, 68px); max-width: 24ch }
+.hall h1 span { display: inline-block }
 .hall .words p { font-size: clamp(18px, 2vw, 21px); max-width: 38ch }
 .hall .buttons { justify-content: center; margin-top: 6px }
 .screen { position: relative; width: min(860px, 86vw); margin-inline: auto; border-radius: 6px; overflow: clip; box-shadow: 0 0 0 1px #0008, 0 0 120px 24px #f0a04a4d, 0 30px 90px #000a }
