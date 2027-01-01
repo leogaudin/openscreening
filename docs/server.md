@@ -94,7 +94,8 @@ docker compose exec screening screening add "/in/Final cut.mov"
 
 ## How long films take
 
-Every film is converted once, one after the other. A Raspberry Pi 5 needs one and a half to two hours for an hour of 1080p film, and about five hours for 4K in HDR. A current
+H.264 and HEVC films are ready after a few minutes. Smaller versions, and one for browsers without HEVC, are made while people can
+watch already. Other films are [converted](command-line.md#what-is-converted) first, one after the other. A Raspberry Pi 5 needs one and a half to two hours for an hour of 1080p film, and about five hours for 4K in HDR. A current
 desktop processor needs a fraction of that. Your page shows how much time is left. The queue goes on after a restart.
 
 ## Keep it up to date

@@ -1,6 +1,6 @@
 # The command line, on Linux and on a Mac
 
-`screening` does what the app does, without a screen: it converts a film, locks it, and gives you a link. On a server or a
+`screening` does what the app does, without a screen: it locks a film and gives you a link. On a server or a
 Raspberry Pi it can show your films all day.
 
 ## Get it
@@ -32,10 +32,24 @@ screening film.mov --title "The Long Way Home" --password "four short words"
 
 This prints the link. Viewers can watch until you press Ctrl-C, and nothing is left behind.
 
+## What is converted
+
+Most films stay as they are. H.264 and HEVC (x264, x265) are only cut and locked, which takes seconds to minutes. Smaller versions
+for slow connections are made afterwards, while people can watch already. For HEVC one in H.264 is made too, because some computers
+can't play HEVC. Sound is always converted, which is quick.
+
+| The film | |
+|---|---|
+| H.264 or HEVC, up to 20 Mbit/s | Stays as it is |
+| H.264 or HEVC with more, from a camera or a disc | Converted, so that it plays smoothly for everyone. `--original` keeps it, for viewers with a fast connection |
+| Everything else, like ProRes, MPEG-2, VC-1, AV1, or interlaced | Converted |
+
+`--convert` converts every film. HDR is shown on HDR screens, and everybody else gets a version with ordinary colours.
+
 ## Keep films online
 
 ```sh
-screening add film.mov      # converts it and prints the link
+screening add film.mov      # prepares it and prints the link
 screening serve             # shows all films you added, for as long as it runs
 screening list              # your films and their links
 screening allow "film" --open

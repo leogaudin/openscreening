@@ -31,10 +31,23 @@ async function open(master) {
 
 // ---- Playlists are written here, in the browser, so the storage never sees one.
 
+/**
+ * The qualities that this browser can play, in groups. Browsers change between qualities of one group without anybody noticing.
+ * From H.264 to another kind they often fail, so that is a new start. The film's own picture comes first.
+ */
+function groups({ renditions }) {
+  const Source = window.ManagedMediaSource ?? window.MediaSource;
+  const plays = renditions.filter((r) => Source?.isTypeSupported(`video/mp4; codecs="${r.codecs}"`));
+  const own = plays.find((r) => r.original), others = plays.filter((r) => !r.original);
+  // HDR is for screens that have it: everywhere else the converted picture looks right.
+  if (!own || (own.hdr && others.length && !matchMedia("(dynamic-range: high)").matches)) return others.length ? [others] : [];
+  return own.codecs.startsWith("avc1") || !others.length ? [[own, ...others]] : [[own], others];
+}
+
 const blob = (data, type) => URL.createObjectURL(new Blob([data], { type }));
 
-/** `sound` is the number of the sound to begin with. */
-function playlist(details, sound) {
+/** `sound` is the number of the sound to begin with. Films from before January 2027 don't say the numbers of their files. */
+function playlist(details, qualities, sound) {
   const key = blob(details.key, "application/octet-stream");
   const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"], sounds = details.sounds ?? [];
   const list = (r, n) => {
@@ -48,9 +61,9 @@ function playlist(details, sound) {
     return blob(media.join("\n"), "application/vnd.apple.mpegurl");
   };
   const text = (s) => s.replace(/["\r\n]/g, "'"), most = (what) => Math.max(0, ...sounds.map((s) => s.rendition[what]));
-  sounds.forEach((s, i) => lines.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="${text(s.label)}",LANGUAGE="${text(s.language)}",DEFAULT=${i === sound ? "YES" : "NO"},AUTOSELECT=YES,URI="${list(s.rendition, details.renditions.length + i)}"`));
+  sounds.forEach((s, i) => lines.push(`#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="${text(s.label)}",LANGUAGE="${text(s.language)}",DEFAULT=${i === sound ? "YES" : "NO"},AUTOSELECT=YES,URI="${list(s.rendition, s.rendition.number ?? details.renditions.length + i)}"`));
   const [codec, group] = sounds.length ? ["," + sounds[0].rendition.codecs, ',AUDIO="sound"'] : ["", ""];
-  details.renditions.forEach((r, n) => lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${r.peak + most("peak")},AVERAGE-BANDWIDTH=${r.average + most("average")},CODECS="${r.codecs}${codec}",RESOLUTION=${r.width}x${r.height}${group}`, list(r, n)));
+  qualities.forEach((r) => lines.push(`#EXT-X-STREAM-INF:BANDWIDTH=${r.peak + most("peak")},AVERAGE-BANDWIDTH=${r.average + most("average")},CODECS="${r.codecs}${codec}",RESOLUTION=${r.width}x${r.height},NAME="${details.renditions.indexOf(r)}"${group}`, list(r, r.number ?? details.renditions.indexOf(r))));
   return blob(lines.join("\n"), "application/vnd.apple.mpegurl");
 }
 
@@ -222,30 +235,72 @@ function show(details) {
   let hls, sound = Math.max(0, find(sounds, recall("sound")));
   // A long film goes on where it was stopped.
   const place = "place " + location.pathname, stopped = Number(recall(place)), start = stopped < total * 0.95 ? stopped : 0;
-  const source = playlist(details, sound);
-  if (Hls.isSupported()) {
+  const kinds = groups(details), smaller = (r) => r.original || !kinds[0][0].original || r.average < kinds[0][0].average * 0.8;
+  // The number of the quality that the viewer chose, or -1, and the group that is playing. A new start pauses the film, which is
+  // not what the viewer did.
+  let picked = -1, kind = 0, isOn = false, isChanging = false;
+  const trouble = (text) => { $("trouble").textContent = text; $("trouble").hidden = false; root.classList.remove("loading"); };
+  const goOn = () => { isChanging = isOn; if (isOn) video.play().catch(() => {}); };
+  const begin = (next, at) => {
+    isChanging = true;
+    hls?.destroy();
+    kind = next;
     // iPhones open the video only at the tap. The beginning is loaded before that, so that nobody waits for it then.
-    hls = new Hls({ capLevelToPlayerSize: true, startLevel: -1, abrEwmaDefaultEstimate: 4e6, startFragPrefetch: true, startPosition: start || -1, enableCEA708Captions: false });
+    hls = new Hls({ capLevelToPlayerSize: picked < 0, startLevel: -1, abrEwmaDefaultEstimate: hls?.bandwidthEstimate || 4e6, startFragPrefetch: true, startPosition: at || -1, enableCEA708Captions: false });
+    // It also starts again by itself after some errors.
+    hls.on(Hls.Events.MEDIA_DETACHING, () => { isChanging = true; });
+    hls.on(Hls.Events.MEDIA_ATTACHED, () => goOn());
+    hls.on(Hls.Events.MANIFEST_PARSED, () => { if (picked >= 0) hls.loadLevel = level(picked); });
     hls.on(Hls.Events.ERROR, (_, e) => {
       if (!e.fatal) return;
-      if (e.type === Hls.ErrorTypes.MEDIA_ERROR) return hls.recoverMediaError();
-      $("trouble").hidden = false;
-      root.classList.remove("loading");
+      if (e.type !== Hls.ErrorTypes.MEDIA_ERROR) return trouble("The film could not be loaded. Check your connection and reload.");
+      // Some browsers say that they can play a kind, and then can't.
+      if (kind + 1 < kinds.length) return begin(kind + 1, video.currentTime);
+      hls.recoverMediaError();
     });
-    hls.loadSource(source);
+    hls.loadSource(playlist(details, kinds[kind], sound));
     hls.attachMedia(video);
-  } else {
-    $("trouble").textContent = "This browser is too old to play this film.";
-    $("trouble").hidden = false;
+  };
+  const level = (number) => hls.levels.findIndex((l) => l.name === String(number));
+  const pick = (number) => {
+    picked = number;
+    const next = Math.max(0, kinds.findIndex((list) => list.includes(details.renditions[number])));
+    if (next !== kind) return begin(next, video.currentTime);
+    hls.config.capLevelToPlayerSize = number < 0;
+    // This one changes at the next piece. The other throws away what is loaded, to show the chosen quality at once.
+    if (number < 0 || hls.levels.length < 2) hls.loadLevel = number < 0 ? -1 : level(number);
+    else hls.nextLevel = level(number);
+  };
+  // The film's own picture may be too much for this connection, and alone in its group: then the smaller ones take over.
+  const isStuck = () => { if (root.classList.contains("loading") && picked < 0 && kind + 1 < kinds.length) begin(kind + 1, video.currentTime); };
+  let stuck;
+  if (!Hls.isSupported()) trouble("This browser is too old to play this film.");
+  else if (kinds.length) begin(0, start);
+  else {
+    trouble(details.growing
+      ? "This browser can't play this film yet. A version that it can play is being made. Come back in a while, or try another device."
+      : "This browser can't play this film. Try Chrome, Edge or Safari on a newer device.");
+    $("poster").hidden = true;
   }
-  window.player = { video, hls, details };
+  window.player = { video, details, pick, get hls() { return hls; }, get kind() { return kind; } };
 
+  // iPhones show the film in a full screen of their own, with a menu of their own, where captions that are still to come don't turn
+  // on. There they all come at the start, and wait hidden.
+  const isPhone = !$("stage").requestFullscreen, off = isPhone ? "hidden" : "disabled";
+  // In a small player the controls take much of the picture: captions make room for them while they are there.
+  let low = 88;
+  const settle = (track) => { for (const cue of track?.cues ?? []) if (cue.isFree) cue.line = low - 6 * cue.text.split("\n").length; };
+  const makeRoom = () => {
+    const { clientHeight: height } = $("stage"), isInTheWay = height < 400 && !root.classList.contains("idle") && !video.webkitDisplayingFullscreen;
+    const next = isInTheWay ? Math.round(100 - 6400 / height) : 88;
+    if (next !== low) { low = next; tracks.forEach(settle); }
+  };
   const tracks = captions.map((c) => {
     const track = Object.assign(document.createElement("track"), { kind: "subtitles", label: c.label, srclang: c.language });
     video.append(track);
     track.track.mode = "disabled";
     // Clear of the frame's edge and of the controls.
-    track.onload = () => { for (const cue of track.track.cues) if (cue.line === "auto") { cue.snapToLines = false; cue.line = 88 - 6 * cue.text.split("\n").length; } };
+    track.onload = () => { for (const cue of track.track.cues) if (cue.line === "auto") { cue.snapToLines = false; cue.isFree = true; } settle(track.track); };
     // Captions come when somebody wants them. Until December 2026 they were part of the details.
     let isComing = false;
     track.track.fill = async () => {
@@ -259,28 +314,33 @@ function show(details) {
   // What was on last, or what helps with a language that this viewer doesn't speak.
   const foreign = sounds.length && sounds[sound].language !== "und" && !speaks(sounds[sound].language), saved = recall("captions");
   let shown = saved === null && foreign ? captions.findIndex((c) => speaks(c.language)) : find(captions, saved), last = Math.max(0, shown);
-  const caption = (i) => { tracks.forEach((t, n) => (t.mode = n === i ? "showing" : "disabled")); tracks[i]?.fill(); };
+  const caption = (i) => { tracks.forEach((t, n) => (t.mode = n === i ? "showing" : off)); tracks[i]?.fill(); };
   const pickCaptions = (i) => { caption(i); remember("captions", captions[i]?.language ?? "off"); };
   caption(shown);
   // Chrome makes a choice of its own when a page brings captions along: this one comes after it.
   video.addEventListener("loadedmetadata", () => {
     caption(shown);
+    if (isPhone) tracks.forEach((track) => track.fill());
     // iPhones have a menu of their own for this in full screen.
     video.textTracks.onchange = () => { shown = tracks.findIndex((t) => t.mode === "showing"); if (shown >= 0) last = shown; tracks[shown]?.fill(); pressed(); };
   }, { once: true });
   const pressed = () => $("captions").setAttribute("aria-pressed", shown >= 0);
   pressed();
 
-  const toggle = () => (video.paused ? video.play() : video.pause());
+  const toggle = () => { isOn = video.paused; isOn ? video.play() : video.pause(); };
   // The cover stays until there is a picture. Impatient people tap twice, and the second tap must not pause the film.
   $("poster").onclick = () => video.play();
   // On a touch screen a tap on the film only shows the controls.
   video.onclick = () => { if (!isDismissing && !matchMedia("(hover: none)").matches) toggle(); };
   $("play").onclick = toggle;
   const state = () => { $("play").innerHTML = video.paused ? $("i-play").innerHTML : $("i-pause").innerHTML; $("play").setAttribute("aria-label", video.paused ? "Play" : "Pause"); wake(); };
-  const load = () => root.classList.toggle("loading", $("trouble").hidden && video.readyState < 3 && (!video.paused || video.seeking));
-  video.onplay = video.onpause = () => { state(); load(); };
-  video.onplaying = () => { root.classList.add("started"); wake(); load(); };
+  const load = () => {
+    const isLoading = root.classList.toggle("loading", $("trouble").hidden && video.readyState < 3 && (!video.paused || video.seeking));
+    if (!isLoading) stuck = clearTimeout(stuck);
+    else stuck ??= setTimeout(() => { stuck = undefined; isStuck(); }, 6000);
+  };
+  video.onplay = video.onpause = () => { if (!video.paused || !isChanging) isOn = !video.paused; state(); load(); };
+  video.onplaying = () => { isChanging = false; root.classList.add("started"); wake(); load(); };
   video.onwaiting = video.onseeking = video.onseeked = video.oncanplay = load;
   video.ontimeupdate = () => {
     $("played").style.width = (100 * video.currentTime) / total + "%";
@@ -295,7 +355,8 @@ function show(details) {
   $("seek").setAttribute("aria-valuemax", Math.round(total));
 
   const chapterAt = (time) => chapters.findLast((c) => c.time <= time)?.title;
-  chapters.forEach((c) => { if (!c.time) return; const mark = document.createElement("b"); mark.style.left = (100 * c.time) / total + "%"; $("seek").append(mark); });
+  // On a small screen, many marks would leave nothing of the bar.
+  if (chapters.length * 12 < $("seek").clientWidth) chapters.forEach((c) => { if (!c.time) return; const mark = document.createElement("b"); mark.style.left = (100 * c.time) / total + "%"; $("seek").append(mark); });
   // Says where a click would go, and on a touch screen where the finger is.
   let isSeeking = false;
   const under = (e) => { const r = $("seek").getBoundingClientRect(); return total * Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
@@ -340,12 +401,16 @@ function show(details) {
     }));
     opener = button;
     button.setAttribute("aria-expanded", true);
+    // A film on a phone held upright is too low for a menu.
+    const isLow = !document.fullscreenElement && stage.clientHeight < 320;
+    menu.classList.toggle("sheet", isLow);
+    (isLow ? document.body : stage).append(menu);
     menu.hidden = false;
     menu.querySelectorAll("[aria-checked=true]").forEach((b) => b.scrollIntoView({ block: "nearest" }));
     menu.querySelector("[aria-checked=true]")?.focus();
   };
   // A click beside an open menu only closes it.
-  stage.addEventListener("pointerdown", (e) => { isDismissing = !!opener && !menu.contains(e.target) && !opener.contains(e.target); if (isDismissing) close(); }, true);
+  document.addEventListener("pointerdown", (e) => { isDismissing = !!opener && !menu.contains(e.target) && !opener.contains(e.target); if (isDismissing) close(); }, true);
 
   const toggleCaptions = () => { if (captions.length) pickCaptions(shown < 0 ? last : -1); };
   $("captions").hidden = !captions.length && sounds.length < 2;
@@ -359,7 +424,7 @@ function show(details) {
   const speed = (rate) => { video.playbackRate = rate; };
   $("settings").onclick = () => choose($("settings"),
     ["Chapters", chapters.map((c) => [c.time, c.title]), chapters.findLast((c) => c.time <= video.currentTime)?.time, (time) => { video.currentTime = time; }],
-    ["Quality", [[-1, "Auto"], ...hls.levels.map((l, i) => [i, sizeName(l.width, l.height)]).reverse()], hls.autoLevelEnabled ? -1 : hls.loadLevel, (i) => { hls.nextLevel = i; hls.config.capLevelToPlayerSize = i === -1; }],
+    ["Quality", [[-1, "Auto"], ...kinds.flat().filter(smaller).sort((a, b) => b.height - a.height || b.average - a.average).map((r) => [details.renditions.indexOf(r), sizeName(r.width, r.height) + (r.original ? ", original" : "")])], picked, pick],
     ["Speed", [0.5, 0.75, 1, 1.25, 1.5, 2].map((rate) => [rate, rate === 1 ? "Normal" : rate + " ×"]), video.playbackRate, speed]);
   $("window").hidden = !document.pictureInPictureEnabled;
   $("window").onclick = () => (document.pictureInPictureElement ? document.exitPictureInPicture() : video.requestPictureInPicture()).catch(() => {});
@@ -376,10 +441,12 @@ function show(details) {
   let timer;
   function wake() {
     root.classList.remove("idle");
+    makeRoom();
     clearTimeout(timer);
-    if (!video.paused) timer = setTimeout(() => { if (!opener) root.classList.add("idle"); }, 2500);
+    if (!video.paused) timer = setTimeout(() => { if (!opener) root.classList.add("idle"); makeRoom(); }, 2500);
   }
   stage.onpointermove = stage.onpointerdown = wake;
+  for (const change of ["fullscreenchange", "webkitbeginfullscreen", "webkitendfullscreen"]) stage.addEventListener(change, makeRoom, true);
   document.onkeydown = (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
     const onButton = e.target.tagName === "BUTTON", jump = (seconds) => () => { video.currentTime += seconds; }, picture = 1 / details.frameRate;

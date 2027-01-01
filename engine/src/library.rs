@@ -1,6 +1,6 @@
 //! The films that have been put online from this computer, and what is needed to change them later.
 
-use crate::film::{Access, COVER, Details, Door, Download, Prepared, tail};
+use crate::film::{Access, COVER, Details, Door, Download, Prepared, Rendition, tail};
 use crate::notes::{Note, uuid};
 use crate::storage::Step;
 use crate::vault::{Lock, Vault};
@@ -84,6 +84,9 @@ pub struct Change {
     film: Film,
     details: Option<Details>,
     copy: Option<(PathBuf, String)>,
+    /// New qualities, which move to the others.
+    #[serde(default)]
+    join: Vec<(PathBuf, String)>,
     drop: Option<String>,
     gone: bool,
 }
@@ -94,6 +97,13 @@ pub struct Shelved {
     path: PathBuf,
     /// Downloads lie here as they are, and are locked on their way out.
     lock: Option<(Vault, String)>,
+}
+
+/// A film whose other qualities are being made by this program.
+pub struct Claim {
+    pub original: Vec<u8>,
+    pub ready: Prepared,
+    _lock: File,
 }
 
 pub struct Library {
@@ -155,6 +165,9 @@ impl Library {
     fn notes_file(&self, film: &Film) -> PathBuf {
         self.folder.join(format!("{}.notes.json", film.id))
     }
+    fn promise_file(&self, film: &Film) -> PathBuf {
+        self.folder.join(format!("{}.promise", film.id))
+    }
     fn shelf(&self, slug: &str) -> PathBuf {
         self.folder.join(format!("{slug}.files"))
     }
@@ -189,9 +202,7 @@ impl Library {
         fs::create_dir_all(&shelf)?;
         self.write_page(ready, &door)?;
         for (file, _) in ready.details.files() {
-            let (from, to) = (ready.folder.join(file), shelf.join(file));
-            // Moving only works on the same disk.
-            fs::rename(&from, &to).or_else(|_| fs::copy(&from, &to).and_then(|_| fs::remove_file(&from)))?;
+            relocate(&ready.folder.join(file), &shelf.join(file))?;
         }
         self.remember(ready, door, page, Place::Here)
     }
@@ -321,13 +332,13 @@ impl Library {
             Place::Here => vec![],
             Place::Storage => vec![Step::Delete { key: film.slug.clone() }, Step::DeleteAll { prefix: format!("{}.files/", film.slug) }],
         };
-        Ok(Plan { steps, change: Change { film, details: None, copy: None, drop: None, gone: true } })
+        Ok(Plan { steps, change: Change { film, details: None, copy: None, join: vec![], drop: None, gone: true } })
     }
 
     fn plan(&self, mut film: Film, ready: Prepared, copy: Option<(PathBuf, String)>) -> Result<Plan> {
         film.bytes = ready.bytes() + ready.details.downloads.iter().map(|d| d.size).sum::<u64>();
         let steps = if film.place == Place::Storage { ready.publish(&film.door(), &film.page)? } else { vec![] };
-        Ok(Plan { steps, change: Change { film, details: Some(ready.details), copy, drop: None, gone: false } })
+        Ok(Plan { steps, change: Change { film, details: Some(ready.details), copy, join: vec![], drop: None, gone: false } })
     }
 
     pub fn finish(&self, change: Change) -> Result<Film> {
@@ -336,6 +347,7 @@ impl Library {
             self.edit(|films| films.retain(|f| f.id != film.id))?;
             let _ = fs::remove_file(self.details_file(&film));
             let _ = fs::remove_file(self.notes_file(&film));
+            let _ = fs::remove_file(self.promise_file(&film));
             let _ = fs::remove_dir_all(self.shelf(&film.slug));
             self.secrets.remove(&film.id);
             return Ok(film);
@@ -345,6 +357,9 @@ impl Library {
             if let Some((from, name)) = change.copy {
                 fs::copy(from, self.shelf(&film.slug).join(name))?;
             }
+            for (from, name) in change.join {
+                relocate(&from, &self.shelf(&film.slug).join(name))?;
+            }
             let ready = Prepared { slug: film.slug.clone(), folder: self.folder.clone(), vault: self.vault(&film)?, details: details.clone() };
             self.write_page(&ready, &film.door())?;
             if let Some(name) = change.drop {
@@ -352,8 +367,49 @@ impl Library {
             }
         }
         write(&self.details_file(&film), &serde_json::to_vec(&details)?)?;
+        if !details.growing {
+            let _ = fs::remove_file(self.promise_file(&film));
+        }
         self.edit(|films| films.iter_mut().filter(|f| f.id == film.id).for_each(|f| *f = film.clone()))?;
         Ok(film)
+    }
+
+    // ---- Films that get more qualities while they are already shown
+
+    /// Remembers where the original is, in the system's own words, until its other qualities are made.
+    pub fn promise(&self, film: &Film, original: &[u8]) -> Result<()> {
+        write(&self.promise_file(film), original)
+    }
+
+    pub fn promised(&self) -> Vec<Film> {
+        self.films().into_iter().filter(|film| self.promise_file(film).exists()).collect()
+    }
+
+    /// The work for a film that lacks qualities. Nothing while another program is at it.
+    pub fn claim(&self, film: &Film) -> Option<Claim> {
+        let lock = File::open(self.promise_file(film)).ok()?;
+        lock.try_lock().ok()?;
+        let original = fs::read(self.promise_file(film)).ok()?;
+        Some(Claim { original, ready: self.prepared(film).ok()?, _lock: lock })
+    }
+
+    /// New qualities join a film, from `folder`. Without any, the film stays as it is, and nothing more is promised.
+    pub fn grow(&self, id: &str, more: Vec<Rendition>, folder: &Path) -> Result<Plan> {
+        let film = self.film(id)?;
+        let mut ready = self.prepared(&film)?;
+        let files: Vec<_> = more.iter().map(|r| (r.file.clone(), r.bytes())).collect();
+        ready.details.renditions.extend(more);
+        ready.details.growing = false;
+        let (slug, is_here) = (film.slug.clone(), film.place == Place::Here);
+        let mut plan = self.plan(film, ready, None)?;
+        if is_here {
+            plan.change.join = files.into_iter().map(|(file, _)| (folder.join(&file), file)).collect();
+        } else {
+            // The page goes last here too.
+            let files = files.iter().map(|(file, size)| Step::put_file(format!("{slug}.files/{file}"), folder.join(file), *size, false));
+            plan.steps.splice(0..0, files);
+        }
+        Ok(plan)
     }
 
     // ---- Notes
@@ -391,6 +447,11 @@ fn read(path: &Path, range: Range<u64>) -> Result<Vec<u8>> {
     let mut data = vec![0; (range.end - range.start) as usize];
     file.read_exact(&mut data).map_err(|_| Error::BadRange)?;
     Ok(data)
+}
+
+/// Moving only works on the same disk.
+fn relocate(from: &Path, to: &Path) -> Result<()> {
+    Ok(fs::rename(from, to).or_else(|_| fs::copy(from, to).and_then(|_| fs::remove_file(from)))?)
 }
 
 /// All or nothing: a crash never leaves half a file.

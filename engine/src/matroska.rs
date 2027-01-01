@@ -683,14 +683,24 @@ fn description(private: &[u8]) -> Vec<u8> {
     full(b"esds", 0, 0, &[&part(3, &[&[0, 1, 0], &decoder[..], &part(6, &[2])].concat())])
 }
 
-struct Bits<'a>(&'a [u8], usize);
+pub(crate) struct Bits<'a>(pub &'a [u8], pub usize);
 
 impl Bits<'_> {
-    fn take(&mut self, count: usize) -> Option<u32> {
+    pub fn take(&mut self, count: usize) -> Option<u32> {
         let bit = |i: usize| Some((*self.0.get(i / 8)? >> (7 - i % 8) & 1) as u32);
         let value = (self.1..self.1 + count).try_fold(0, |all, i| Some(all << 1 | bit(i)?));
         self.1 += count;
         value
+    }
+
+    /// A number that says with zeros in front how long it is.
+    pub fn exp(&mut self) -> Option<u32> {
+        let mut zeros = 0;
+        while self.take(1)? == 0 {
+            zeros += 1;
+        }
+        (zeros < 32).then_some(())?;
+        Some(((1u64 << zeros) - 1) as u32 + self.take(zeros)?)
     }
 }
 

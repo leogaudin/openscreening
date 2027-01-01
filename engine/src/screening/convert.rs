@@ -2,8 +2,10 @@
 
 use openscreening::captions::Captions;
 use openscreening::film::{self, Details, Piece, Prepared, Rendition, Sound};
-use openscreening::ladder::{self, FilmInfo};
-use openscreening::mp4::Cutter;
+use openscreening::ladder::{self, FilmInfo, Output};
+use openscreening::mp4::{self, Cutter};
+use openscreening::original::{self, Codec, Picture, Way};
+use openscreening::splice::Splicer;
 use openscreening::tracks::{self, Chapter, Mix, Track};
 use openscreening::vault::Vault;
 use rustix::io::{FdFlags, fcntl_setfd};
@@ -35,6 +37,8 @@ pub struct Wishes {
     /// Puts the title in the address, which everybody who sees the link can read.
     pub named: bool,
     pub ultra: bool,
+    /// Whether the film's own picture stays. Nothing leaves it to the film.
+    pub keeps: Option<bool>,
 }
 
 struct Source {
@@ -49,6 +53,19 @@ struct Source {
     rate: (u64, u64),
     /// Set for HDR: the filter that adds what the film does not say about its colours.
     hdr: Option<String>,
+    picture: Picture,
+}
+
+/// What one run of ffmpeg makes.
+struct Run<'a> {
+    /// The film's own picture, as it is, and not these qualities.
+    copies: bool,
+    outputs: Vec<Output>,
+    sounds: &'a [Mix],
+    /// The number of the first file.
+    first: u32,
+    /// Where another quality is cut.
+    like: &'a [Piece],
 }
 
 /// Converts and locks a film into `folder`.
@@ -58,7 +75,36 @@ pub fn prepare(film: &Path, wishes: Wishes, folder: &Path, progress: impl Fn(f64
     let vault = Vault::default();
     let tone = tone(source.hdr.as_deref())?;
     let subtitles = subtitles(film, &source)?;
-    let (renditions, sounds) = convert(film, &source, &tone, wishes.ultra, &vault, folder, progress)?;
+    let way = source.picture.way(&source.info);
+    let keeps = way != Way::Convert && wishes.keeps.unwrap_or(way == Way::Keep);
+    if wishes.keeps == Some(true) && !keeps {
+        return Err("Browsers can't play the picture of this film as it is. Leave --original out to convert it.".into());
+    }
+    let kept = if keeps {
+        let run = Run { copies: true, outputs: vec![], sounds: &source.mixes, first: 0, like: &[] };
+        Some(convert(film, &source, &tone, run, &vault, folder, &progress)?)
+    } else {
+        None
+    };
+    // A film with a start that is missing, or with whole pictures that are far apart, has to be converted after all.
+    let kept = kept.filter(|(made, _)| made[0].pieces.iter().all(|p| p.duration <= original::LONGEST));
+    let growing = kept.is_some() && !beside(&source).is_empty();
+    let (renditions, sounds) = match kept {
+        Some(kept) => kept,
+        None => {
+            match way {
+                Way::Heavy if wishes.keeps.is_none() => crate::done(&format!(
+                    "This film has {} Mbit/s, more than many connections can take. Converting it, so that it plays smoothly for everyone. \
+                     With --original it stays as it is",
+                    source.picture.bitrate / 1_000_000
+                )),
+                Way::Convert => crate::done("Browsers can't play the picture of this film as it is. Converting it"),
+                _ => {}
+            }
+            let run = Run { copies: false, outputs: ladder::outputs(&source.info, wishes.ultra), sounds: &source.mixes, first: 0, like: &[] };
+            convert(film, &source, &tone, run, &vault, folder, &progress)?
+        }
+    };
     let poster = cover(film, &source, &tone)?;
     let FilmInfo { duration, width, height, frame_rate, .. } = source.info;
     let slug = film::slug(if wishes.named { &wishes.title } else { "" });
@@ -67,10 +113,37 @@ pub fn prepare(film: &Path, wishes: Wishes, folder: &Path, progress: impl Fn(f64
     let inside = source.subtitles.iter().zip(subtitles).filter(|(_, vtt)| vtt.contains("-->"));
     captions.extend(inside.map(|((_, track), vtt)| tracks::captions(track, vtt, &mut labels)));
     let (chapters, downloads) = (source.chapters, vec![]);
-    let mut details =
-        Details { title, by, note, duration, width, height, frame_rate, asks_for_notes, poster, captions, renditions, sounds, chapters, downloads };
+    let mut details = Details {
+        title,
+        by,
+        note,
+        duration,
+        width,
+        height,
+        frame_rate,
+        asks_for_notes,
+        poster,
+        captions,
+        renditions,
+        sounds,
+        chapters,
+        downloads,
+        growing,
+    };
     details.lock_captions(&vault, folder)?;
     Ok(Prepared { slug, folder: folder.into(), vault, details })
+}
+
+fn beside(source: &Source) -> Vec<Output> {
+    original::beside(&source.info, source.picture.codec, source.picture.bitrate)
+}
+
+/// Makes the other qualities of a film that is shown with its own picture.
+pub fn grow(film: &Path, details: &Details, vault: &Vault, folder: &Path, progress: impl Fn(f64) -> bool + Sync) -> Result<Vec<Rendition>, Failure> {
+    let source = inspect(film)?;
+    let like = details.renditions.first().map_or(&[][..], |r| &r.pieces);
+    let run = Run { copies: false, outputs: beside(&source), sounds: &[], first: (details.renditions.len() + details.sounds.len()) as u32, like };
+    Ok(convert(film, &source, &tone(source.hdr.as_deref())?, run, vault, folder, &progress)?.0)
 }
 
 /// The captions that lie next to a film and are named like it: `film.srt`, `film.en.srt`.
@@ -94,8 +167,10 @@ fn missing(error: io::Error) -> Failure {
 }
 
 fn inspect(film: &Path) -> Result<Source, Failure> {
-    let entries = "format=duration:stream=index,codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,sample_aspect_ratio,color_transfer\
-                   :stream_disposition=default,attached_pic,forced,hearing_impaired:stream_tags=language,title:stream_side_data=rotation\
+    let entries = "format=duration,bit_rate:stream=index,codec_type,codec_name,width,height,r_frame_rate,avg_frame_rate,sample_aspect_ratio\
+                   ,color_transfer,pix_fmt,field_order,bit_rate\
+                   :stream_disposition=default,attached_pic,forced,hearing_impaired:stream_tags=language,title,BPS\
+                   :stream_side_data=rotation,dv_bl_signal_compatibility_id\
                    :chapter=start_time:chapter_tags=title";
     let out = tool("ffprobe")
         .args(["-v", "error", "-show_chapters", "-show_entries", entries, "-of", "json"])
@@ -115,10 +190,13 @@ fn inspect(film: &Path) -> Result<Source, Failure> {
         Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()?)).filter(|(a, b)| *a > 0 && *b > 0)
     };
     let (mut width, mut height) = (video["width"].as_f64().unwrap_or(0.), video["height"].as_f64().unwrap_or(0.));
+    let mut is_plain = true;
     if let Some((a, b)) = fraction(&video["sample_aspect_ratio"], ':') {
         width *= a as f64 / b as f64;
+        is_plain = a == b;
     }
     let turned = video["side_data_list"].as_array().into_iter().flatten().find_map(|data| data["rotation"].as_i64()).unwrap_or(0);
+    is_plain &= turned == 0;
     if turned % 180 != 0 {
         (width, height) = (height, width);
     }
@@ -166,7 +244,23 @@ fn inspect(film: &Path) -> Result<Source, Failure> {
         let missing: Vec<_> = missing.collect();
         if missing.is_empty() { String::new() } else { format!("setparams={},", missing.join(":")) }
     });
-    Ok(Source { info, video: video["index"].as_u64().unwrap_or(0), mixes: tracks::mixes(&sounds), audio, subtitles, chapters, rate, hdr })
+    let bitrate = [&video["bit_rate"], &video["tags"]["BPS"], &about["format"]["bit_rate"]].into_iter().find_map(|b| b.as_str()?.parse().ok());
+    // Some Dolby Vision has colours that only Dolby's own decoders know.
+    let is_odd = video["side_data_list"].as_array().into_iter().flatten().any(|data| data["dv_bl_signal_compatibility_id"] == 0);
+    let codec = match video["codec_name"].as_str() {
+        Some("h264") => Codec::H264,
+        Some("hevc") if !is_odd => Codec::Hevc,
+        _ => Codec::Other,
+    };
+    let picture = Picture {
+        codec,
+        depth: if word(&video["pix_fmt"]).contains("10") { 10 } else { 8 },
+        is_usual: matches!(video["pix_fmt"].as_str(), Some("yuv420p" | "yuvj420p" | "yuv420p10le")),
+        is_interlaced: matches!(video["field_order"].as_str(), Some("tt" | "bb" | "tb" | "bt")),
+        is_plain,
+        bitrate: bitrate.unwrap_or(u64::MAX),
+    };
+    Ok(Source { picture, info, video: video["index"].as_u64().unwrap_or(0), mixes: tracks::mixes(&sounds), audio, subtitles, chapters, rate, hdr })
 }
 
 /// Brings HDR to what every browser shows.
@@ -242,12 +336,11 @@ fn convert(
     film: &Path,
     source: &Source,
     tone: &str,
-    ultra: bool,
+    Run { copies, outputs, sounds, first, like }: Run,
     vault: &Vault,
     folder: &Path,
-    progress: impl Fn(f64) -> bool + Sync,
+    progress: &(impl Fn(f64) -> bool + Sync),
 ) -> Result<(Vec<Rendition>, Vec<Sound>), Failure> {
-    let outputs = ladder::outputs(&source.info, ultra);
     let (duration, count, (rate, base)) = (source.info.duration, outputs.len(), source.rate);
     let names = |kind: &str| (0..count).map(|i| format!("[{kind}{i}]")).collect::<String>();
 
@@ -264,8 +357,10 @@ fn convert(
     for (i, o) in outputs.iter().enumerate() {
         picture += &format!(";[in{i}]scale={}:{}:out_color_matrix=bt709:out_range=tv,setsar=1,format=yuv420p[v{i}]", o.width, o.height);
     }
-    // One sound goes into every quality. With several, each has a file of its own, and the qualities have none.
-    let (is_inside, alone) = (source.mixes.len() == 1, if source.mixes.len() > 1 { &source.mixes[..] } else { &[] });
+    // One sound goes into every quality. With several, each has a file of its own, and the qualities have none. That is also so
+    // next to the film's own picture, which more qualities join later.
+    let is_inside = sounds.len() == 1 && !copies;
+    let alone = if is_inside { &[] } else { sounds };
     let sound = |(n, mix): (usize, &Mix)| {
         let even = "aresample=48000:async=1:first_pts=0,aformat=sample_fmts=fltp:channel_layouts=stereo";
         let tracks: String = mix.tracks.iter().map(|n| format!("[0:{}]{even}[s{n}];", source.audio[*n])).collect();
@@ -273,7 +368,7 @@ fn convert(
         let to = if is_inside { format!(",asplit={count}{}", names("a")) } else { format!("[m{n}]") };
         format!("{tracks}{inputs}amix=inputs={}:normalize=0,apad{to}", mix.tracks.len())
     };
-    let graphs = std::iter::once(picture).chain(source.mixes.iter().enumerate().map(sound));
+    let graphs = (!copies).then_some(picture).into_iter().chain(sounds.iter().enumerate().map(sound));
 
     // A server also has to send films meanwhile.
     let mut command = tool("nice");
@@ -286,6 +381,20 @@ fn convert(
     let (length, sound) = (duration.to_string(), ["-c:a", "aac", "-b:a", "160k"]);
     // Every fragment is complete, and says itself when it starts.
     let fragments = "+delay_moov+default_base_moof+negative_cts_offsets";
+    // Also within a long piece, so that jumping into it is quick.
+    let keys = if like.is_empty() {
+        format!("expr:gte(t,n_forced*{})", PIECE / 2.)
+    } else {
+        let mut start = 0.;
+        let keys = mp4::ends(like).into_iter().chain([duration]).flat_map(|end| {
+            let parts = ((end - start) / PIECE).ceil().max(1.);
+            let keys: Vec<_> = (0..parts as u32).map(|i| start + (end - start) * i as f64 / parts).collect();
+            start = end;
+            keys
+        });
+        // A little early: a time that falls just after its picture would wait for the next one.
+        keys.map(|key| format!("{:.3}", (key - 0.005).max(0.))).collect::<Vec<_>>().join(",")
+    };
     let mut files = vec![];
     for (i, o) in outputs.iter().enumerate() {
         command.args(["-map", &format!("[v{i}]")]);
@@ -293,7 +402,7 @@ fn convert(
             command.args(["-map", &format!("[a{i}]")]).args(sound);
         }
         command.args(["-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-sc_threshold", "0"]);
-        command.args(["-force_key_frames", &format!("expr:gte(t,n_forced*{})", PIECE / 2.)]);
+        command.args(["-force_key_frames", &keys]);
         for (name, value) in [("-b:v", o.bitrate), ("-maxrate", o.bitrate / 2 * 3), ("-bufsize", o.bitrate * 2)] {
             command.args([name, &value.to_string()]);
         }
@@ -302,6 +411,16 @@ fn convert(
         command.args(["-movflags", &format!("{fragments}+frag_keyframe"), "-f", "mp4", &name]);
         files.push((reader, format!("{}.bin", o.size), (o.width, o.height)));
     }
+    if copies {
+        let (reader, name) = channel()?;
+        command.args(["-map", &format!("0:{}", source.video), "-c:v", "copy"]);
+        if source.picture.codec == Codec::Hevc {
+            command.args(["-tag:v", "hvc1"]);
+        }
+        command.args(["-movflags", &format!("{fragments}+frag_keyframe"), "-f", "mp4", &name]);
+        files.push((reader, "original.bin".into(), (source.info.width, source.info.height)));
+    }
+    let count = files.len();
     for n in 0..alone.len() {
         let (reader, name) = channel()?;
         command.args(["-map", &format!("[m{n}]")]).args(sound).args(["-t", &length]);
@@ -320,7 +439,23 @@ fn convert(
         let work: Vec<_> = files
             .into_iter()
             .enumerate()
-            .map(|(i, (reader, name, size))| scope.spawn(move || keep(reader, name, size, i as u32, is_inside || size.0 == 0, vault, folder)))
+            .map(|(i, (reader, name, size))| {
+                scope.spawn(move || {
+                    if copies && i == 0 {
+                        let splicer = Splicer::new(&folder.join(name), size, PIECE, first, source.hdr.is_some(), vault.clone())?;
+                        return splice(reader, splicer);
+                    }
+                    keep(
+                        reader,
+                        &folder.join(name),
+                        size,
+                        first + i as u32,
+                        is_inside || size.0 == 0,
+                        if like.is_empty() { Cutter::new(PIECE) } else { Cutter::like(like) },
+                        vault,
+                    )
+                })
+            })
             .collect();
         scope.spawn(|| {
             // ffmpeg says twice a second how far it is, also when it waits for itself, which some versions do.
@@ -356,17 +491,28 @@ fn convert(
     Ok((renditions, sounds))
 }
 
+/// Cuts the film's own picture.
+fn splice(mut reader: impl Read, mut splicer: Splicer) -> Result<Rendition, Failure> {
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        match reader.read(&mut buffer)? {
+            0 => return Ok(splicer.finish()?),
+            count => splicer.push(&buffer[..count])?,
+        }
+    }
+}
+
 /// Locks the pieces of one quality or one sound as they come, and writes them into one file.
 fn keep(
     mut reader: impl Read,
-    name: String,
+    path: &Path,
     (width, height): (u32, u32),
     index: u32,
     audio: bool,
+    mut cutter: Cutter,
     vault: &Vault,
-    folder: &Path,
 ) -> Result<Rendition, Failure> {
-    let (mut file, mut cutter) = (File::create(folder.join(&name))?, Cutter::new(PIECE));
+    let mut file = File::create(path)?;
     let (mut pieces, mut offset, mut buffer) = (vec![], 0, vec![0; 1 << 18]);
     loop {
         let count = reader.read(&mut buffer)?;
@@ -384,7 +530,10 @@ fn keep(
     if pieces.is_empty() || cutter.header.is_empty() {
         return Err("The film could not be converted. No video came out.".into());
     }
-    Ok(Rendition::new(name, width, height, cutter.header, audio, pieces))
+    Ok(Rendition {
+        number: Some(index),
+        ..Rendition::new(path.file_name().unwrap_or_default().to_string_lossy().into_owned(), width, height, cutter.header, audio, pieces)
+    })
 }
 
 /// The best of a few frames.

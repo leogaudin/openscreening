@@ -150,6 +150,7 @@ fn details() -> Details {
         sounds: vec![],
         chapters: vec![],
         downloads: vec![],
+        growing: false,
     }
 }
 

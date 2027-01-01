@@ -46,7 +46,7 @@ impl Door {
 pub struct Sound {
     pub label: String,
     pub language: String,
-    /// Without a picture: its width and height are 0. Its pieces are locked as if it came after the last quality.
+    /// Without a picture: its width and height are 0.
     pub rendition: Rendition,
 }
 
@@ -64,6 +64,14 @@ pub struct Rendition {
     #[serde(with = "bytes")]
     pub header: Vec<u8>,
     pub pieces: Vec<Piece>,
+    /// Its pieces are locked with this number. Until January 2027 it was the place among all qualities and sounds.
+    #[serde(default)]
+    pub number: Option<u32>,
+    /// The film's own picture, and not a converted one.
+    #[serde(default)]
+    pub original: bool,
+    #[serde(default)]
+    pub hdr: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -86,6 +94,9 @@ impl Rendition {
             average: if time > 0. { ((size * 8) as f64 / time) as u64 } else { 0 },
             header,
             pieces,
+            number: None,
+            original: false,
+            hdr: false,
         }
     }
 
@@ -132,13 +143,16 @@ pub struct Details {
     pub poster: Vec<u8>,
     pub captions: Vec<Captions>,
     pub renditions: Vec<Rendition>,
-    /// Only when the film has several, with the usual one first. A single sound travels with the picture: that starts sooner.
+    /// With the usual one first. A single sound travels with the picture, which starts sooner, unless the picture is the original.
     #[serde(default)]
     pub sounds: Vec<Sound>,
     #[serde(default)]
     pub chapters: Vec<Chapter>,
     #[serde(default)]
     pub downloads: Vec<Download>,
+    /// More qualities are being made, and will join.
+    #[serde(default)]
+    pub growing: bool,
 }
 
 impl Details {

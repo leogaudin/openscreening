@@ -4,6 +4,8 @@ use openscreening::ladder::{self, FilmInfo};
 use openscreening::library::{Film, Kind, Library, Place, Plan, Secrets};
 use openscreening::mp4::Cutter;
 use openscreening::notes::{self, Note};
+use openscreening::original::{self, Codec, Picture, Way};
+use openscreening::splice::Splicer;
 use openscreening::storage::{Step, Storage, listing, tag, trouble};
 use openscreening::tracks::{Chapter, Cue, Track, captions, chapters, mixes, web_vtt as web_vtt_of};
 use openscreening::vault::{Lock, Vault};
@@ -201,6 +203,7 @@ fn film(folder: &Folder) -> Prepared {
         sounds: vec![],
         chapters: vec![],
         downloads: vec![],
+        growing: false,
     };
     std::fs::write(folder.0.join("1080.bin"), system::random::<1000>()).unwrap();
     Prepared { slug: "abcdefgh2345".into(), folder: folder.0.clone(), vault: Vault::default(), details }
@@ -259,6 +262,121 @@ fn a_film_starts_with_short_pieces() {
     pieces.extend(cutter.finish());
     assert_eq!(pieces.iter().map(|(_, seconds)| *seconds).collect::<Vec<_>>(), [2., 2., 2., 2., 4., 3.]);
     assert_eq!([cutter.header, pieces.into_iter().flat_map(|(data, _)| data).collect()].concat(), film);
+}
+
+fn boxed(kind: &[u8], inside: &[u8]) -> Vec<u8> {
+    [&(inside.len() as u32 + 8).to_be_bytes(), kind, inside].concat()
+}
+
+fn numbers(all: &[u32]) -> Vec<u8> {
+    all.iter().flat_map(|n| n.to_be_bytes()).collect()
+}
+
+/// HEVC, main profile, 4 bytes before each part.
+const HVCC: [u8; 23] = [1, 1, 0x60, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 93, 0xF0, 0, 0xFC, 0xFD, 0xF8, 0xF8, 0, 0, 0x0F, 0];
+
+/// Pictures that show before a key picture, but come after it, need the piece before: they move there. Otherwise browsers leave a hole.
+#[test]
+fn a_film_is_cut_without_converting_it() {
+    let folder = Folder::new();
+    let media =
+        [boxed(b"mdhd", &numbers(&[0, 0, 0, 10_000, 0])), boxed(b"hdlr", &[&[0; 8][..], b"vide"].concat()), boxed(b"hev1", &boxed(b"hvcC", &HVCC))];
+    let track = [boxed(b"tkhd", &numbers(&[0, 0, 0, 1])), boxed(b"mdia", &media.concat())].concat();
+    let inside =
+        [boxed(b"mvhd", &numbers(&[0, 0, 0, 1000, 0])), boxed(b"trak", &track), boxed(b"mvex", &boxed(b"trex", &numbers(&[0, 1, 1, 0, 0, 0])))];
+    // One picture per second, as kind, time and whether it is a key picture.
+    let pictures =
+        [(19u8, 0u32, true), (1, 1, false), (1, 2, false), (1, 3, false), (21, 6, true), (8, 4, false), (9, 5, false), (1, 7, false), (1, 8, false)];
+    let data: Vec<_> = pictures.iter().map(|(kind, time, _)| [0, 0, 0, 3, kind << 1, 1, *time as u8]).collect();
+    let rows = pictures.iter().zip(0i32..).flat_map(|((_, time, key), turn)| {
+        numbers(&[10_000, 7, if *key { 0x0200_0000 } else { 0x0101_0000 }, ((*time as i32 - turn) * 10_000) as u32])
+    });
+    let run = |place: u32| boxed(b"trun", &[numbers(&[0xF01, 9, place]), rows.clone().collect()].concat());
+    let moof =
+        |place| boxed(b"moof", &boxed(b"traf", &[boxed(b"tfhd", &numbers(&[0x20000, 1])), boxed(b"tfdt", &numbers(&[0, 0])), run(place)].concat()));
+    let film = [boxed(b"ftyp", b"iso6"), boxed(b"moov", &inside.concat()), moof(moof(0).len() as u32 + 8), boxed(b"mdat", &data.concat())].concat();
+
+    let vault = Vault::default();
+    let mut splicer = Splicer::new(&folder.0.join("original.bin"), (1280, 720), 4., 0, false, Vault::new(&vault.master).unwrap()).unwrap();
+    film.chunks(50).for_each(|some| splicer.push(some).unwrap());
+    let made = splicer.finish().unwrap();
+    assert_eq!(made.pieces.iter().map(|p| p.duration).collect::<Vec<_>>(), [6., 3.]);
+    assert!(made.original && made.codecs.starts_with("hvc1.1.6.L93"), "{}", made.codecs);
+
+    let locked = std::fs::read(folder.0.join("original.bin")).unwrap();
+    let kinds = |i: usize| -> Vec<(u8, u8)> {
+        let piece = &made.pieces[i];
+        let open = open_piece(&vault.master, &locked[piece.offset as usize..][..piece.length as usize], 0, i as u32);
+        let start = open.windows(4).position(|w| w == b"mdat").unwrap() + 4;
+        open[start..].chunks(7).map(|p| (p[4] >> 1, p[6])).collect()
+    };
+    // The key picture is there twice: hidden at the end of one piece, and as one that needs nothing at the start of the next.
+    assert_eq!(kinds(0), [(19, 0), (1, 1), (1, 2), (1, 3), (21, 6), (8, 4), (9, 5)]);
+    assert_eq!(kinds(1), [(18, 6), (1, 7), (1, 8)]);
+}
+
+fn open_piece(master: &[u8], sealed: &[u8], file: u32, piece: u32) -> Vec<u8> {
+    use aws_lc_rs::cipher::{AES_128, DecryptionContext, PaddedBlockDecryptingKey, UnboundCipherKey};
+    use aws_lc_rs::hkdf::{HKDF_SHA256, KeyType, Salt};
+    struct Size;
+    impl KeyType for Size {
+        fn len(&self) -> usize {
+            16
+        }
+    }
+    let mut key = [0; 16];
+    Salt::new(HKDF_SHA256, &[]).extract(master).expand(&[b"openscreening video v1"], Size).unwrap().fill(&mut key).unwrap();
+    let start: [u8; 16] = [&[0; 8][..], &file.to_be_bytes(), &piece.to_be_bytes()].concat().try_into().unwrap();
+    let key = PaddedBlockDecryptingKey::cbc_pkcs7(UnboundCipherKey::new(&AES_128, &key).unwrap()).unwrap();
+    let mut data = sealed.to_vec();
+    key.decrypt(&mut data, DecryptionContext::Iv128(start.into())).unwrap().to_vec()
+}
+
+#[test]
+fn only_what_browsers_cant_play_is_converted() {
+    let film = |width, height| FilmInfo { duration: 60., width, height, frame_rate: 25., has_audio: true };
+    let (hd, uhd) = (film(1920, 1080), film(3840, 2160));
+    // A profile, level 4.0 and a picture of 1920 × 1080, as x264 writes them: 8 bits, then 10 bits.
+    let usual = [1, 0x64, 0, 0x28, 0xFF, 0xE1, 0, 16, 0x67, 0x64, 0, 0x28, 0xAC, 0xD9, 0x40, 0x78, 0x02, 0x27, 0xE5, 0xC0, 0x44, 0, 0, 3];
+    let deep = [1, 0x6E, 0, 0x28, 0xFF, 0xE1, 0, 16, 0x67, 0x6E, 0, 0x28, 0xA6, 0xCD, 0x94, 0x07, 0x80, 0x22, 0x7E, 0x5C, 0x04, 0x40, 0, 0];
+    let way = |codec, config: &[u8], is_plain, bitrate, film: &FilmInfo| Picture::new(codec, config, is_plain, bitrate).way(film);
+    assert_eq!(way(Codec::H264, &usual, true, 8_000_000, &hd), Way::Keep);
+    assert_eq!(way(Codec::H264, &usual, false, 8_000_000, &hd), Way::Convert);
+    assert_eq!(way(Codec::H264, &usual, true, 40_000_000, &hd), Way::Heavy);
+    assert_eq!(way(Codec::H264, &deep, true, 8_000_000, &hd), Way::Convert);
+    assert_eq!(way(Codec::Hevc, &HVCC, true, 15_000_000, &uhd), Way::Keep);
+    assert_eq!(way(Codec::Hevc, &[1, 2], true, 15_000_000, &uhd), Way::Convert);
+    assert_eq!(way(Codec::Other, &[], true, 8_000_000, &hd), Way::Convert);
+
+    // Every browser plays H.264, so the others are only for slow connections. HEVC needs one of each size.
+    let sizes = |codec, bitrate| original::beside(&hd, codec, bitrate).iter().map(|o| o.size).collect::<Vec<_>>();
+    assert_eq!(sizes(Codec::H264, 8_000_000), [360, 720]);
+    assert!(sizes(Codec::H264, 1_000_000).is_empty());
+    assert_eq!(sizes(Codec::Hevc, 2_000_000), [360, 720, 1080]);
+    assert!(original::beside(&hd, Codec::Hevc, 2_000_000).iter().all(|o| o.bitrate <= 4_000_000));
+}
+
+/// Viewers can watch a film while its other qualities are still being made, also over a restart.
+#[test]
+fn a_film_grows_while_it_is_shown() {
+    let shelf = Shelf::new();
+    let film = shelf.host(Access::Link);
+    assert!(shelf.library.claim(&film).is_none() && shelf.library.promised().is_empty());
+    shelf.library.promise(&film, b"/films/a.mkv").unwrap();
+    let again = Library::open(&shelf.folder.0.join("library"), Box::new(ShortMemory::default())).unwrap();
+    assert_eq!(again.promised().iter().map(|f| &f.id).collect::<Vec<_>>(), [&film.id]);
+
+    let claim = shelf.library.claim(&film).unwrap();
+    assert_eq!(claim.original, b"/films/a.mkv");
+    assert!(shelf.library.claim(&film).is_none(), "only one at a time");
+    std::fs::write(shelf.folder.0.join("360.bin"), [7; 300]).unwrap();
+    let small = Rendition { number: Some(1), ..claim.ready.details.renditions[0].clone() };
+    let small = Rendition { file: "360.bin".into(), pieces: vec![Piece { offset: 0, length: 300, duration: 6. }], ..small };
+    shelf.finish(shelf.library.grow(&film.id, vec![small], &shelf.folder.0));
+    drop(claim);
+    assert!(shelf.library.promised().is_empty());
+    assert_eq!(shelf.library.find("360.bin", &film.slug).unwrap().size, 300);
+    assert_eq!(shelf.library.film(&film.id).unwrap().bytes, film.bytes + 300);
 }
 
 #[test]

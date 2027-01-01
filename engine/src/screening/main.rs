@@ -20,8 +20,10 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::collections::HashSet;
 use std::env;
+use std::ffi::OsString;
 use std::fs::DirBuilder;
 use std::io::{IsTerminal, Read, Write, stderr, stdin, stdout};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -58,6 +60,8 @@ Options:
                         Without either, the film opens only with the full link
   --notes               Viewers can write notes about moments and send them to you
   --4k                  Also offer 4K, when the film has it
+  --original            Keep the film's own picture, however fast a connection it needs
+  --convert             Convert the picture, also when browsers could play it as it is
   --download <file>     A file that viewers can save (repeat for more)
   --storage             With add: put the film in your storage. Viewers can watch while this computer is off
   --out <folder>        Only convert and lock into this folder
@@ -133,6 +137,7 @@ struct Order {
     access: Option<Access>,
     asks_for_notes: bool,
     ultra: bool,
+    keeps: Option<bool>,
     downloads: Vec<PathBuf>,
     is_for_storage: bool,
     out: Option<PathBuf>,
@@ -149,6 +154,7 @@ impl Order {
             access: None,
             asks_for_notes: false,
             ultra: false,
+            keeps: None,
             downloads: vec![],
             is_for_storage: false,
             out: None,
@@ -170,6 +176,8 @@ impl Order {
                 "--password" => o.access = Some(Access::Password(value()?)),
                 "--notes" => o.asks_for_notes = true,
                 "--4k" => o.ultra = true,
+                "--original" => o.keeps = Some(true),
+                "--convert" => o.keeps = Some(false),
                 "--download" => o.downloads.push(value()?.into()),
                 "--storage" => o.is_for_storage = true,
                 "--out" => o.out = Some(value()?.into()),
@@ -188,6 +196,7 @@ impl Order {
         Ok(o)
     }
 
+    /// Everything that can be shown at once. See `grow` for the rest.
     fn convert(self, folder: &Path) -> Result<Prepared, Failure> {
         let film = self.film.ok_or(HELP)?;
         let title = self.title.unwrap_or_else(|| film.file_stem().unwrap_or_default().to_string_lossy().into_owned());
@@ -200,10 +209,11 @@ impl Order {
             asks_for_notes: self.asks_for_notes,
             named,
             ultra: self.ultra,
+            keeps: self.keeps,
         };
         let began = Instant::now();
         let ready = convert::prepare(&film, wishes, folder, |share| {
-            progress("Converting", share);
+            progress("Preparing", share);
             true
         })?;
         let d = &ready.details;
@@ -215,16 +225,20 @@ impl Order {
         ];
         let made: Vec<_> = made.iter().filter(|m| m.0 > 0).map(|(n, one, more)| format!("{n} {}", if *n == 1 { one } else { more })).collect();
         let (time, megabytes) = (began.elapsed().as_secs_f64(), ready.bytes() as f64 / 1e6);
-        done(&format!("Converted {:.0} s of film in {time:.0} s: {}, {megabytes:.1} MB", d.duration, made.join(", ")));
+        let what = if d.renditions[0].original { "Prepared" } else { "Converted" };
+        done(&format!("{what} {:.0} s of film in {time:.0} s: {}, {megabytes:.1} MB", d.duration, made.join(", ")));
         Ok(ready)
     }
 
     /// Converts the film and keeps it in a library.
     fn keep(mut self, library: &Library, place: impl FnOnce(&Prepared, &Access) -> Result<Film, Failure>) -> Result<Film, Failure> {
         let (access, downloads) = (self.access.clone().unwrap_or(Access::Link), std::mem::take(&mut self.downloads));
-        let work = work_folder(library)?;
+        let (work, original) = (work_folder(library)?, self.film.as_deref().map(std::path::absolute).transpose()?);
         let ready = self.convert(&work.path)?;
         let film = place(&ready, &access)?;
+        if let (true, Some(original)) = (ready.details.growing, original) {
+            library.promise(&film, original.as_os_str().as_bytes())?;
+        }
         for file in downloads {
             net::carry_out(library.offer(&film.id, &file)?, library, bucket, |share| progress(&format!("Uploading {}", file.display()), share))?;
         }
@@ -250,6 +264,51 @@ fn show(order: Order) -> Result<(), Failure> {
     way.show(&library, None)
 }
 
+/// A film that is being made more qualities for, and how far that is.
+static GROWING: Mutex<Option<(String, f64)>> = Mutex::new(None);
+
+/// Makes the qualities that are promised for a film which is already shown.
+fn grow(library: &Library, film: &Film) -> Result<(), Failure> {
+    let Some(claim) = library.claim(film) else { return Ok(()) };
+    let original = PathBuf::from(OsString::from_vec(claim.original));
+    if !original.exists() {
+        // Perhaps its disk comes back.
+        return Ok(());
+    }
+    let (details, work) = (&claim.ready.details, work_folder(library)?);
+    let made = convert::grow(&original, details, &claim.ready.vault, &work.path, |share| {
+        *GROWING.lock().unwrap() = Some((film.id.clone(), share));
+        progress("Viewers can watch already. Making versions for other devices and connections", share);
+        library.film(&film.id).is_ok()
+    });
+    *GROWING.lock().unwrap() = None;
+    if library.film(&film.id).is_err() {
+        return Ok(());
+    }
+    // Without them the film stays as it is, and the next try would fail too.
+    let (made, trouble) = made.map_or_else(|why| (vec![], Some(why)), |made| (made, None));
+    net::carry_out(library.grow(&film.id, made, &work.path)?, library, bucket, |_| {})?;
+    match trouble {
+        Some(why) => Err(format!("{} has only its original quality. {why}", film.title).into()),
+        None => {
+            done(&format!("{} has all its qualities", film.title));
+            Ok(())
+        }
+    }
+}
+
+/// Keeps the promises, also those from before a restart.
+fn keep_growing(library: &Library) {
+    loop {
+        for film in library.promised() {
+            if let Err(why) = grow(library, &film) {
+                done(&why.to_string());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(20));
+    }
+}
+
 fn only_convert(order: Order, out: &Path) -> Result<(), Failure> {
     let access = order.access.clone().unwrap_or(Access::Link);
     if !order.downloads.is_empty() {
@@ -260,7 +319,17 @@ fn only_convert(order: Order, out: &Path) -> Result<(), Failure> {
     let work = out.join(format!(".{}", tail()));
     std::fs::create_dir(&work)?;
     remember_to_clean(&work);
-    let ready = order.convert(&work)?;
+    let original = order.film.clone();
+    let mut ready = order.convert(&work)?;
+    if let (true, Some(film)) = (ready.details.growing, original) {
+        let more = convert::grow(&film, &ready.details, &ready.vault, &work, |share| {
+            progress("Making versions for other devices and connections", share);
+            true
+        })?;
+        done("All qualities are made");
+        ready.details.renditions.extend(more);
+        ready.details.growing = false;
+    }
     let files = out.join(format!("{}.files", ready.slug));
     std::fs::create_dir(&files)?;
     for (file, _) in ready.details.files() {
@@ -292,7 +361,8 @@ fn add(order: Order) -> Result<(), Failure> {
     if film.place == Place::Here {
         eprintln!("Viewers can watch while `screening serve` runs.");
     }
-    say(library.link(&film))
+    say(library.link(&film))?;
+    grow(&library, &film)
 }
 
 fn serve() -> Result<(), Failure> {
@@ -373,6 +443,7 @@ impl Way {
                 scope.spawn(|| desk.work());
                 scope.spawn(|| desk.watch(|| self.about()));
             }
+            scope.spawn(|| keep_growing(library));
             if let Self::Through(relay) = self {
                 stay(relay, library);
             }

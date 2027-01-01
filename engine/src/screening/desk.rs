@@ -1,7 +1,7 @@
 //! The owner's page: films, links and new films in a browser, for a server that nobody sits at.
 
 use crate::site::{Answer, Request, message};
-use crate::{Failure, bucket, convert, net, work_folder};
+use crate::{Failure, GROWING, bucket, convert, net, work_folder};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use openscreening::film::{Access, tail};
 use openscreening::library::{Film, Kind, Library, Place, Secrets};
@@ -9,6 +9,7 @@ use openscreening::system::random;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -229,6 +230,7 @@ impl<'a> Desk<'a> {
 
     /// Everything the page shows.
     fn look(&self) -> Value {
+        let growing = GROWING.lock().unwrap().clone();
         let film = |film: Film| {
             let who = match film.kind {
                 Kind::Link => "link",
@@ -237,7 +239,7 @@ impl<'a> Desk<'a> {
             };
             json!({
                 "id": film.id, "title": film.title, "who": who, "link": self.library.link(&film), "duration": film.duration, "bytes": film.bytes,
-                "isHere": film.place == Place::Here,
+                "isHere": film.place == Place::Here, "growing": growing.as_ref().filter(|(id, _)| *id == film.id).map(|(_, share)| share),
             })
         };
         let films: Vec<_> = self.library.films().into_iter().map(film).collect();
@@ -327,8 +329,16 @@ impl<'a> Desk<'a> {
         let access = wish.who.access()?;
         let captions = convert::captions_beside(&film);
         let named = access == Access::Open;
-        let wishes =
-            convert::Wishes { title: wish.title, by: String::new(), note: wish.note, captions, asks_for_notes: wish.notes, named, ultra: wish.ultra };
+        let wishes = convert::Wishes {
+            title: wish.title,
+            by: String::new(),
+            note: wish.note,
+            captions,
+            asks_for_notes: wish.notes,
+            named,
+            ultra: wish.ultra,
+            keeps: None,
+        };
         let folder = work_folder(self.library)?;
         let ready = convert::prepare(&film, wishes, &folder.path, |share| {
             let mut jobs = self.jobs.lock().unwrap();
@@ -337,7 +347,10 @@ impl<'a> Desk<'a> {
         })?;
         // It may have been stopped since then.
         if self.jobs.lock().unwrap().iter().any(|j| j.id == job.id) {
-            self.library.host(&ready, &access, &(self.page)(&ready.slug)?)?;
+            let shown = self.library.host(&ready, &access, &(self.page)(&ready.slug)?)?;
+            if ready.details.growing {
+                self.library.promise(&shown, film.as_os_str().as_bytes())?;
+            }
         }
         Ok(())
     }

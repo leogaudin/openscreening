@@ -1,11 +1,27 @@
 //! The little that has to be known about MP4 files.
 
-/// Names the codecs for the player. The profile and level sit in the three bytes after the version byte of the `avcC` box.
+use crate::film::Piece;
+
+/// Names the codecs for the player. The profile and level sit right after the version byte of the `avcC` or `hvcC` box.
 pub fn codecs(header: &[u8], video: bool, audio: bool) -> String {
-    let at = header.windows(4).position(|w| w == b"avcC").and_then(|i| header.get(i + 5..i + 8));
-    let picture = at.map_or("avc1.640028".to_owned(), |b| format!("avc1.{:02x}{:02x}{:02x}", b[0], b[1], b[2]));
+    let after = |name: &[u8; 4], count| header.windows(4).position(|w| w == name).and_then(|i| header.get(i + 5..i + 5 + count));
+    let avc = || after(b"avcC", 3).map_or("avc1.640028".to_owned(), |b| format!("avc1.{:02x}{:02x}{:02x}", b[0], b[1], b[2]));
+    let picture = after(b"hvcC", 12).map_or_else(avc, hevc);
     let names = [video.then_some(picture), audio.then(|| "mp4a.40.2".to_owned())];
     names.into_iter().flatten().collect::<Vec<_>>().join(",")
+}
+
+/// Profile, the profiles that it is compatible with, level, and what else the film promises.
+fn hevc(b: &[u8]) -> String {
+    let space = ["", "A", "B", "C"][b[0] as usize >> 6];
+    let compatible = u32::from_be_bytes([b[1], b[2], b[3], b[4]]).reverse_bits();
+    let tier = if b[0] & 0x20 == 0 { 'L' } else { 'H' };
+    let mut promises = &b[5..11];
+    while let [rest @ .., 0] = promises {
+        promises = rest;
+    }
+    let promises: String = promises.iter().map(|p| format!(".{p:X}")).collect();
+    format!("hvc1.{space}{}.{compatible:X}.{tier}{}{promises}", b[0] & 0x1F, b[11])
 }
 
 /// Cuts a stream of fragments, as ffmpeg writes it, into the file's header and pieces of a few seconds.
@@ -13,6 +29,9 @@ pub fn codecs(header: &[u8], video: bool, audio: bool) -> String {
 /// The first four pieces are half as long: a player shows nothing before it has a whole one, and then needs a reserve soon.
 pub struct Cutter {
     length: f64,
+    /// When each piece has to end, if another quality says so. Seconds.
+    ends: Vec<f64>,
+    clock: f64,
     count: u32,
     rest: Vec<u8>,
     pub header: Vec<u8>,
@@ -32,7 +51,12 @@ struct Track {
 
 impl Cutter {
     pub fn new(length: f64) -> Self {
-        Self { length, count: 0, rest: vec![], header: vec![], main: None, piece: vec![], seconds: 0. }
+        Self { length, ends: vec![], clock: 0., count: 0, rest: vec![], header: vec![], main: None, piece: vec![], seconds: 0. }
+    }
+
+    /// Cuts where the pieces of another quality end: browsers change between qualities only there without trouble.
+    pub fn like(pieces: &[Piece]) -> Self {
+        Self { ends: ends(pieces), ..Self::new(0.) }
     }
 
     /// Takes the next bytes, and gives the pieces that are complete, with their length in seconds.
@@ -48,11 +72,17 @@ impl Cutter {
                 }
                 b"moof" => {
                     let length = if self.count < 4 { self.length / 2. } else { self.length };
-                    if self.seconds > 0. && self.seconds + 0.01 >= length {
+                    let is_due = match self.ends.get(self.count as usize) {
+                        Some(end) => self.clock + 0.03 >= *end,
+                        None => self.ends.is_empty() && self.seconds + 0.01 >= length,
+                    };
+                    if self.seconds > 0. && is_due {
                         self.count += 1;
                         done.push((std::mem::take(&mut self.piece), std::mem::take(&mut self.seconds)));
                     }
-                    self.seconds += self.main.map_or(0., |track| seconds(whole, track));
+                    let more = self.main.map_or(0., |track| seconds(whole, track));
+                    self.seconds += more;
+                    self.clock += more;
                     self.piece.extend_from_slice(whole);
                 }
                 b"mdat" => self.piece.extend_from_slice(whole),
@@ -69,8 +99,18 @@ impl Cutter {
     }
 }
 
+/// When each piece ends, but for the last one.
+pub fn ends(pieces: &[Piece]) -> Vec<f64> {
+    let mut clock = 0.;
+    let ends = pieces.iter().map(|piece| {
+        clock += piece.duration;
+        clock
+    });
+    ends.take(pieces.len().saturating_sub(1)).collect()
+}
+
 /// The kind of the box at the start, and its size.
-fn boxed(data: &[u8]) -> Option<(&[u8; 4], usize)> {
+pub(crate) fn boxed(data: &[u8]) -> Option<(&[u8; 4], usize)> {
     let (size, rest) = data.split_first_chunk::<4>()?;
     let (kind, rest) = rest.split_first_chunk::<4>()?;
     let size = match u32::from_be_bytes(*size) {
@@ -80,7 +120,7 @@ fn boxed(data: &[u8]) -> Option<(&[u8; 4], usize)> {
     (size >= 8).then_some((kind, size))
 }
 
-fn inside<'a>(data: &'a [u8], kind: &'a [u8; 4]) -> impl Iterator<Item = &'a [u8]> {
+pub(crate) fn inside<'a>(data: &'a [u8], kind: &'a [u8; 4]) -> impl Iterator<Item = &'a [u8]> {
     let mut data = data;
     std::iter::from_fn(move || {
         let (found, size) = boxed(data)?;
@@ -92,7 +132,7 @@ fn inside<'a>(data: &'a [u8], kind: &'a [u8; 4]) -> impl Iterator<Item = &'a [u8
     .map(|(_, whole)| whole)
 }
 
-fn number(data: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn number(data: &[u8], at: usize) -> Option<u32> {
     data.get(at..at + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()))
 }
 

@@ -58,6 +58,10 @@ time { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--quiet);
 #menu button:focus-visible { outline-offset: -2px }
 #menu button[aria-checked=true]::after { content: "✓" }
 @container (max-width: 600px) { #bar .wide { display: none } #bar { inset: auto 8px 8px } #menu { right: 8px; bottom: 62px; max-width: calc(100% - 16px); max-height: calc(100% - 70px) } #poster i { width: 60px; height: 60px } #poster svg { width: 22px; margin-left: 4px } }
+#menu.sheet { position: fixed; z-index: 1; inset: auto 12px calc(12px + env(safe-area-inset-bottom)); max-width: none; max-height: 60vh; border-radius: 22px; background: rgb(20 20 23 / .94) }
+#menu.sheet div { flex: 1 }
+#menu.sheet button { padding: 11px 12px; font-size: 16px }
+#menu.sheet small { padding: 8px 12px; font-size: 13px }
 /* Phones put bars of plain colour above and below the page: the glow fades out before them. */
 @media (max-width: 600px) { #glow { -webkit-mask-image: linear-gradient(transparent 12%, #000 36%, #000 64%, transparent 88%); mask-image: linear-gradient(transparent 12%, #000 36%, #000 64%, transparent 88%) } main { padding: 0 } #stage { border-radius: 0 } #notes { width: calc(100% - 24px) } }
 

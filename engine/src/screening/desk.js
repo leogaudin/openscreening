@@ -78,7 +78,7 @@ function later() {
   timer = setTimeout(async () => {
     if (!isSending && !document.hidden) await ask({ do: "look" }).catch(() => {});
     if (!main.hidden) later();
-  }, !shown.about || shown.jobs.some((job) => !job.why) ? 2000 : 15000);
+  }, !shown.about || shown.jobs.some((job) => !job.why) || shown.films.some((film) => typeof film.growing === "number") ? 2000 : 15000);
 }
 
 // ---- The list
@@ -131,7 +131,7 @@ function jobRow({ id, title }) {
 
 function filmRow(film) {
   const picture = el("img", { src: `covers/${film.id}`, alt: "", loading: "lazy" });
-  const facts = [WHO[film.who], length(film.duration), size(film.bytes), !film.isHere && "in your storage"].filter(Boolean).join(" · ");
+  const facts = [WHO[film.who], length(film.duration), size(film.bytes), !film.isHere && "in your storage", typeof film.growing === "number" && `making smaller versions, ${Math.floor(film.growing * 100)} %`].filter(Boolean).join(" · ");
   const copyLink = el("button", { onclick: () => copy(film.link) }, "Copy link");
   return el("li", {}, picture, el("div", { className: "words" }, el("b", {}, film.title), el("p", {}, facts)),
     el("div", { className: "buttons" }, copyLink, el("a", { href: film.link, target: "_blank", rel: "noreferrer" }, "Watch"), el("button", { onclick: () => change(film) }, "Change")));
