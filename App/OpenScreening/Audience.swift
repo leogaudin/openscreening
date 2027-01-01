@@ -62,7 +62,7 @@ struct AudienceSheet: View {
         VStack(alignment: .leading, spacing: 18) {
             Text(film.title).font(.system(size: 22, weight: .bold)).tracking(-0.4).lineLimit(1)
             Audience(kind: $kind, password: $password, place: film.place)
-            Text("Someone who could already watch may have kept the key. To lock everyone out, take the film offline and add it again.")
+            Text("Someone who could already watch may have kept the key. To lock everyone out, delete the film and add it again.")
                 .font(.system(size: 12)).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
             if let trouble { Text(trouble).font(.system(size: 13)).foregroundStyle(Palette.bad) }
             HStack(spacing: 10) {

@@ -31,7 +31,7 @@ relay.
 - **A short password can be guessed.** Anyone can download the page and try passwords on their own computer. Use the
   suggested one, or a long one.
 - **Changing who can watch keeps the key.** Someone who had the old link could still open the film with some skill. To
-  lock everyone out, take the film offline and add it again.
+  lock everyone out, delete the film and add it again.
 - **The storage or the relay delivers the page.** A dishonest one could change the page to catch the key, as any web host
   could.
 - **They see visits.** They handle the internet address of viewers, when they watched and how much. The relay doesn't

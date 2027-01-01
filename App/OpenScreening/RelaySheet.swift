@@ -35,7 +35,7 @@ struct RelaySheet: View {
                 if cinema.ownRelay != nil {
                     Button(cinema.officialRelay == nil ? "Disconnect" : "Use our relay again") { move { try await cinema.leaveOwnRelay() } }
                         .buttonStyle(Secondary()).disabled(isChecking || (cinema.officialRelay == nil && !cinema.shown.isEmpty))
-                        .help(cinema.officialRelay == nil && !cinema.shown.isEmpty ? "Remove the films that are shown from this Mac first." : "")
+                        .help(cinema.officialRelay == nil && !cinema.shown.isEmpty ? "Delete the films that are shown from this Mac first." : "")
                 }
                 Spacer()
                 Button("Cancel") { cinema.sheet = nil }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)

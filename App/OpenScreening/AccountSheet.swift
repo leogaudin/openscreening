@@ -39,7 +39,7 @@ struct AccountSheet: View {
                 if key.isEmpty {
                     Button("Delete account…") { isDeleting = true }.buttonStyle(.plain).font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(cinema.shown.isEmpty ? Palette.bad : Palette.quiet).disabled(!cinema.shown.isEmpty || isChecking)
-                        .help(cinema.shown.isEmpty ? "" : "Remove the films that are shown from this Mac first.")
+                        .help(cinema.shown.isEmpty ? "" : "Delete the films that are shown from this Mac first.")
                 }
                 Spacer()
                 Button(key.isEmpty ? "Done" : "Cancel") { cinema.sheet = nil }.buttonStyle(Secondary()).keyboardShortcut(.cancelAction)

@@ -224,7 +224,7 @@ pub fn film(library: &Library, request: &Request) -> Answer {
         Some(_) => None,
         None => page(library, path, request),
     };
-    found.unwrap_or_else(|| message(404, "No film here", "The link may be incomplete, or the film was taken offline."))
+    found.unwrap_or_else(|| message(404, "No film here", "The link may be incomplete, or the film was deleted."))
 }
 
 fn page(library: &Library, slug: &str, request: &Request) -> Option<Answer> {

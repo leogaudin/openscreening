@@ -6,7 +6,7 @@ const texts = {
   paid: ["Thank you", "Your credit appears in the app in a few seconds. You can close this page.", false],
   shop: ["The shop is closed right now", "You were not charged. Try again in a few minutes.", false],
   account: ["This account is not here", "Open the shop from the app again.", false],
-  missing: ["No film here", "The link may be incomplete, or the film was taken offline.", false],
+  missing: ["No film here", "The link may be incomplete, or the film was deleted.", false],
 };
 
 export function message(code) {

@@ -479,13 +479,16 @@ function show(details) {
   // on. There they all come at the start, and wait hidden.
   const isPhone = !$("stage").requestFullscreen, off = isPhone ? "hidden" : "disabled";
   // In a small player the controls take much of the picture: captions make room for them while they are there.
-  let low = 88;
-  const settle = (track) => { for (const cue of track?.cues ?? []) if (cue.isFree) cue.line = low - 6 * cue.text.split("\n").length; };
+  // On an iPhone a line is 21 pixels high, however small the picture is.
+  let low = 88, line = 6;
+  const settle = (track) => { for (const cue of track?.cues ?? []) if (cue.isFree) cue.line = Math.max(0, low - line * cue.text.split("\n").length); };
   const makeRoom = () => {
-    const { clientHeight: height } = $("stage"), isInTheWay = height < 400 && !root.classList.contains("idle") && !video.webkitDisplayingFullscreen;
-    const next = isInTheWay ? Math.round(100 - 6400 / height) : 88;
-    if (next !== low) { low = next; tracks.forEach(settle); }
+    const isAlone = video.webkitDisplayingFullscreen, shape = video.videoWidth / video.videoHeight || 16 / 9;
+    const height = isAlone ? Math.min(innerHeight, innerWidth / shape) : $("stage").clientHeight, isInTheWay = height < 400 && !root.classList.contains("idle") && !isAlone;
+    const next = isInTheWay ? Math.round(100 - 6400 / height) : height < 400 ? 94 : 88, high = isPhone ? Math.max(6, Math.ceil(2100 / height)) : 6;
+    if (next !== low || high !== line) { [low, line] = [next, high]; tracks.forEach(settle); }
   };
+  addEventListener("resize", makeRoom);
   const tracks = captions.map((c) => {
     const track = Object.assign(document.createElement("track"), { kind: "subtitles", label: c.label, srclang: c.language });
     video.append(track);

@@ -167,12 +167,14 @@ final class Cinema {
         var id: Self { self }
     }
 
-    init(folder: URL, secrets: any Secrets, officialRelay: URL?, ownRelay: URL?, isFromAppStore: Bool) throws {
-        (self.secrets, self.officialRelay, self.ownRelay, self.isFromAppStore) = (secrets, officialRelay, ownRelay, isFromAppStore)
+    private let settings: UserDefaults
+
+    init(folder: URL, secrets: any Secrets, settings: UserDefaults = .standard, officialRelay: URL?, ownRelay: URL?, isFromAppStore: Bool) throws {
+        (self.secrets, self.settings, self.officialRelay, self.ownRelay, self.isFromAppStore) = (secrets, settings, officialRelay, ownRelay, isFromAppStore)
         relay = if let ownRelay { try Self.relay(at: ownRelay, key: Self.ownRelayKey(in: secrets), in: secrets) } else { try officialRelay.map { try Self.relay(at: $0, key: nil, in: secrets) } }
         library = try Library(folder: folder, secrets: secrets)
         films = library.films
-        if let data = UserDefaults.standard.data(forKey: "storage"), let saved = try? JSONDecoder().decode(StorageForm.self, from: data) { form = saved }
+        if let data = settings.data(forKey: "storage"), let saved = try? JSONDecoder().decode(StorageForm.self, from: data) { form = saved }
     }
 
     var storage: Storage? {
@@ -205,8 +207,8 @@ final class Cinema {
             let cover = await Studio.goodCover(original.film, duration: original.info.duration)
             job = nil
             draft?.original.close()
-            let place = relay == nil ? .storage : UserDefaults.standard.string(forKey: "place").flatMap(Film.Place.init) ?? .mac
-            draft = Draft(original: original, place: place, title: name, by: UserDefaults.standard.string(forKey: "by") ?? "", posterAt: cover)
+            let place = relay == nil ? .storage : settings.string(forKey: "place").flatMap(Film.Place.init) ?? .mac
+            draft = Draft(original: original, place: place, title: name, by: settings.string(forKey: "by") ?? "", posterAt: cover)
             await refreshPoster()
         } catch {
             message = error.localizedDescription
@@ -220,8 +222,8 @@ final class Cinema {
 
     func start() {
         guard let draft, !isWorking else { return }
-        UserDefaults.standard.set(draft.by, forKey: "by")
-        UserDefaults.standard.set(draft.place.rawValue, forKey: "place")
+        settings.set(draft.by, forKey: "by")
+        settings.set(draft.place.rawValue, forKey: "place")
         forgetConverted()
         job = .converting(0)
         let folder = Self.workFolder()
@@ -437,7 +439,7 @@ final class Cinema {
         try await storage.check()
         try secrets.save(Data(secret.utf8), for: "storage")
         form = new
-        UserDefaults.standard.set(try JSONEncoder().encode(new), forKey: "storage")
+        settings.set(try JSONEncoder().encode(new), forKey: "storage")
         sheet = nil
     }
 
@@ -449,7 +451,7 @@ final class Cinema {
         guard let address = URL(string: full), let host = address.host(), address.scheme == "https" || host == "localhost" else { throw URLError(.badURL) }
         let new = try Self.relay(at: address, key: key, in: secrets), account = try await new.account()
         try secrets.save(Data(key.utf8), for: "relay key")
-        UserDefaults.standard.set(address.absoluteString, forKey: "relay")
+        settings.set(address.absoluteString, forKey: "relay")
         try use(new, account)
         ownRelay = address
     }
@@ -458,7 +460,7 @@ final class Cinema {
         let official = try officialRelay.map { try Self.relay(at: $0, key: nil, in: secrets) }
         try use(official, try await official?.account())
         ownRelay = nil
-        UserDefaults.standard.removeObject(forKey: "relay")
+        settings.removeObject(forKey: "relay")
         secrets.remove("relay key")
     }
 

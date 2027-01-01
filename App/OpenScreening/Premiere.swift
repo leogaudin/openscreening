@@ -21,6 +21,7 @@ struct Premiere: View {
             .clipShape(.rect(cornerRadius: 14))
             .shadow(color: isDone ? Palette.bulb.opacity(0.4) : .black.opacity(0.35), radius: isDone ? 60 : 28, y: isDone ? 0 : 12)
             .frame(maxWidth: 620, maxHeight: 350)
+            .onTapGesture { if case .done(let film) = cinema.job { NSWorkspace.shared.open(cinema.library.link(film)) } }
             Group {
                 switch cinema.job {
                 case .converting: draft.keeps ? working("Preparing", "The picture stays as it is") : working("Converting", "On this Mac's video chip")
@@ -70,7 +71,7 @@ struct Premiere: View {
             HStack(spacing: 10) {
                 Button(copied == "link" ? "Copied" : "Copy link") { copy(link.absoluteString, "link") }.buttonStyle(Primary())
                 ShareLink(item: link, subject: Text(film.title)) { Label("Share", systemImage: "square.and.arrow.up") }.buttonStyle(Secondary())
-                Link(destination: link) { Text("Open the page") }.buttonStyle(Secondary())
+                Link(destination: link) { Text("Watch in the browser") }.buttonStyle(Secondary())
                 Button("Done") { cinema.close() }.buttonStyle(Secondary())
             }
             if case .password = draft.access { password }
@@ -108,7 +109,7 @@ struct Premiere: View {
             Text(why).foregroundStyle(Palette.bad).multilineTextAlignment(.center)
             HStack(spacing: 10) {
                 Button("Try again") { cinema.retry() }.buttonStyle(Primary())
-                Button("Change something") { cinema.job = nil }.buttonStyle(Secondary())
+                Button("Back") { cinema.job = nil }.buttonStyle(Secondary())
             }
         }
     }

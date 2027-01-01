@@ -42,7 +42,7 @@ Usage: screening <film> [options]      Show a film from this computer until you 
                                        Change who can watch
        screening offer <film> <file>   Let viewers save a file
        screening notes [<film>]        Turn the notes that a viewer sent (standard input) into markers for DaVinci Resolve
-       screening remove <film>         Take a film offline and forget it
+       screening remove <film>         Delete a film and its link. The file you added it from stays
        screening install               Linux: keep `screening serve` running, also after a restart of the computer
        screening uninstall             Take that away again. Your films stay
        screening status                Whether it runs, what it converts, and whether the relay answers

@@ -12,6 +12,7 @@ import SwiftUI
 ///                   -debugAccount <key> to change to the account of another Mac
 ///                   -debugShop apple for the version from the App Store
 ///                   -debugSite <address> where version.json says which version is the newest
+///                   -debugPlay YES to play the film before it is shared
 ///                   -debugGrow YES to wait until the film has all its versions
 ///                   -debugStay YES to close the window afterwards and keep running
 ///                   -debugUnseen YES to draw in a window that never opens: the only way while the screen is locked
@@ -21,13 +22,15 @@ import SwiftUI
 enum Debug {
     private static let temporary = URL(fileURLWithPath: NSTemporaryDirectory())
 
-    /// A library that never touches the real one or the keychain.
+    /// A library that never touches the real one, the keychain or the settings.
     static func cinema() throws -> Cinema? {
         guard let stage = UserDefaults.standard.string(forKey: "debugStage") else { return nil }
         let folder = temporary.appending(path: "debug-library-\(UUID().uuidString)")
         let secrets = ShortMemory()
         let relay = ProcessInfo.processInfo.environment["RELAY_URL"].flatMap(URL.init(string:))
-        let cinema = try Cinema(folder: folder, secrets: secrets, officialRelay: relay, ownRelay: nil, isFromAppStore: UserDefaults.standard.string(forKey: "debugShop") == "apple")
+        let settings = UserDefaults(suiteName: "debug") ?? .standard
+        settings.removePersistentDomain(forName: "debug")
+        let cinema = try Cinema(folder: folder, secrets: secrets, settings: settings, officialRelay: relay, ownRelay: nil, isFromAppStore: UserDefaults.standard.string(forKey: "debugShop") == "apple")
         let e = ProcessInfo.processInfo.environment
         // With a relay, most people have no storage.
         if stage != "empty", relay == nil || e["S3_ENDPOINT"] != nil {
@@ -67,7 +70,7 @@ enum Debug {
         if ["foyer", "notes", "audience", "downloads", "relay"].contains(stage), let folder = defaults.string(forKey: "debugFilms") { await fill(cinema, from: URL(fileURLWithPath: folder)) }
         if let film = defaults.string(forKey: "debugFilm") {
             await cinema.open(URL(fileURLWithPath: film))
-            cinema.draft?.title = defaults.string(forKey: "debugTitle") ?? cinema.draft?.title ?? ""
+            if let title = defaults.string(forKey: "debugTitle") { cinema.draft?.title = title }
             cinema.draft?.by = defaults.string(forKey: "debugBy") ?? ""
             cinema.draft?.isUntouched = defaults.bool(forKey: "debugUntouched")
         }

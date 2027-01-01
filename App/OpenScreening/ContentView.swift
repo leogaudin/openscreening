@@ -125,7 +125,7 @@ struct Foyer: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("Now showing").font(.system(size: 30, weight: .bold)).tracking(-0.6)
+                        Text("Your films").font(.system(size: 30, weight: .bold)).tracking(-0.6)
                         Text("\(cinema.films.count) films, \(cinema.films.reduce(0) { $0 + $1.bytes }.fileSize)").foregroundStyle(Palette.quiet)
                         Spacer()
                         Button("Add a film", action: choose).buttonStyle(Primary())
@@ -214,61 +214,79 @@ struct FilmCard: View {
                 .overlay {
                     if isHovered {
                         Color.black.opacity(0.45)
-                        HStack(spacing: 8) {
-                            Button(isCopied ? "Copied" : "Copy link", action: copy).buttonStyle(Primary())
-                            Link(destination: cinema.library.link(film)) { Image(systemName: "arrow.up.right") }
-                                .buttonStyle(.plain).foregroundStyle(.white).frame(width: 34, height: 34)
-                                .background(.white.opacity(0.2), in: .circle).accessibilityLabel("Open the page")
+                        VStack(spacing: 8) {
+                            Image(systemName: "play.fill").font(.system(size: 20)).offset(x: 2).frame(width: 56, height: 56).background(.white.opacity(0.22), in: .circle)
+                            Text("Watch in the browser").font(.system(size: 12, weight: .medium))
                         }
+                        .foregroundStyle(.white)
                     }
                 }
                 .clipShape(.rect(cornerRadius: 12))
                 .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(film.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                TimelineView(.periodic(from: .now, by: 5)) { time in
-                    HStack(spacing: 5) {
-                        if cinema.isWatched(film, at: time.date) {
-                            Circle().fill(Palette.good).frame(width: 7, height: 7)
-                            Text("Someone is watching").foregroundStyle(Palette.ink)
-                        } else {
-                            Image(systemName: film.kind.icon).imageScale(.small)
-                            Text(film.kind.name)
-                            Text("·")
-                            Text(film.bytes.fileSize)
-                            if let growth = cinema.growth, growth.film == film.id {
-                                Text("· more versions, \(growth.share, format: .percent.precision(.fractionLength(0)))")
-                            } else if film.place == .mac { Text("on this Mac") }
-                        }
-                    }
-                    .font(.system(size: 12)).foregroundStyle(Palette.quiet)
-                }
-            }
+                .contentShape(.rect(cornerRadius: 12))
+                .onHover { isHovered = $0 }
+                .onTapGesture(perform: watch)
+                .accessibilityElement(children: .ignore).accessibilityLabel("Watch \(film.title) in the browser").accessibilityAddTraits(.isButton).accessibilityAction(.default, watch)
+            HStack(alignment: .top, spacing: 8) { about; Spacer(minLength: 0); buttons }
         }
-        .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.15), value: isHovered)
-        .contextMenu {
-            Button("Copy Link", action: copy)
-            ShareLink("Share…", item: cinema.library.link(film), subject: Text(film.title))
-            Button("Copy Embed Code") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(cinema.embedCode(film), forType: .string)
-            }
-            Button("Notes…") { isReading = true }
-            Button("Files to Download…") { isOffering = true }
-            Button("Who Can Watch…") { isChanging = true }
-            Divider()
-            Button("Take Offline…", role: .destructive) { isRemoving = true }
-        }
+        .contextMenu { actions }
         .sheet(isPresented: $isReading) { NotesSheet(library: cinema.library, film: film) }
         .sheet(isPresented: $isOffering) { DownloadsSheet(cinema: cinema, film: film) }
         .sheet(isPresented: $isChanging) { AudienceSheet(cinema: cinema, film: film) }
-        .confirmationDialog("Take “\(film.title)” offline?", isPresented: $isRemoving) {
-            Button("Take Offline", role: .destructive) { Task { await cinema.remove(film) } }
+        .confirmationDialog("Delete “\(film.title)”?", isPresented: $isRemoving) {
+            Button("Delete", role: .destructive) { Task { await cinema.remove(film) } }
         } message: {
-            Text(film.place == .mac ? "The link stops working, and the locked copy on this Mac is deleted. Your original file stays." : "The page and the video are deleted from your storage. Your original file stays.")
+            Text(film.place == .mac ? "The link stops working, and the locked copy on this Mac is deleted. Your original file stays." : "The link stops working, and the film is deleted from your storage. Your original file stays.")
         }
     }
+
+    private var about: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(film.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+            TimelineView(.periodic(from: .now, by: 5)) { time in
+                HStack(spacing: 5) {
+                    if cinema.isWatched(film, at: time.date) {
+                        Circle().fill(Palette.good).frame(width: 7, height: 7)
+                        Text("Someone is watching").foregroundStyle(Palette.ink)
+                    } else if let growth = cinema.growth, growth.film == film.id {
+                        Text("Making more versions, \(growth.share, format: .percent.precision(.fractionLength(0)))")
+                    } else {
+                        Image(systemName: film.kind.icon).imageScale(.small)
+                        Text("\(film.kind.name) · \(film.bytes.fileSize)")
+                    }
+                }
+                .lineLimit(1).help(film.place == .mac ? "Plays from this Mac" : "Plays from your storage")
+                .font(.system(size: 12)).foregroundStyle(Palette.quiet)
+            }
+        }
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 6) {
+            Button(isCopied ? "Copied" : "Copy link", action: copy).buttonStyle(Secondary())
+            Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 34, height: 34).background(Palette.ink.opacity(0.07), in: .circle).contentShape(.circle) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("More for \(film.title)")
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Watch in the Browser", action: watch)
+        Button("Copy Link", action: copy)
+        ShareLink("Share Link…", item: cinema.library.link(film), subject: Text(film.title))
+        Button("Copy Code for a Website") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(cinema.embedCode(film), forType: .string)
+        }
+        Divider()
+        Button("Change Who Can Watch…") { isChanging = true }
+        Button("Add Files to Download…") { isOffering = true }
+        Button("Notes from Viewers…") { isReading = true }
+        Divider()
+        Button("Delete…", role: .destructive) { isRemoving = true }
+    }
+
+    private func watch() { NSWorkspace.shared.open(cinema.library.link(film)) }
 
     private func copy() {
         cinema.copyLink(film)

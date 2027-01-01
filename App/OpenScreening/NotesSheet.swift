@@ -25,7 +25,7 @@ struct NotesSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Notes").font(.system(size: 26, weight: .bold)).tracking(-0.6)
+                Text("Notes from viewers").font(.system(size: 26, weight: .bold)).tracking(-0.6)
                 Text(film.title).foregroundStyle(Palette.quiet).lineLimit(1)
                 Spacer()
                 Button("Paste notes", action: paste).buttonStyle(Primary()).keyboardShortcut("v")
@@ -56,10 +56,10 @@ struct NotesSheet: View {
             }
             if let trouble { Text(trouble).font(.system(size: 13)).foregroundStyle(Palette.bad) }
             HStack(spacing: 10) {
-                Button("Markers for DaVinci Resolve") {
+                Button("Save markers for DaVinci Resolve") {
                     save(as: UTType(filenameExtension: "edl") ?? .plainText) { try Note.resolve(notes, title: film.title, rate: $0) }
                 }
-                Button("Spreadsheet") {
+                Button("Save as spreadsheet") {
                     save(as: .commaSeparatedText) { try Note.csv(notes, rate: $0) }
                 }
                 Spacer()

@@ -187,13 +187,13 @@ function whoFields(now = "link") {
 const whoOf = (form) => (form.who.value === "password" ? { password: form.password.value } : form.who.value);
 
 function change(film) {
-  const remove = el("button", { type: "button", className: "bad", onclick: () => forget(film) }, "Remove");
+  const remove = el("button", { type: "button", className: "bad", onclick: () => forget(film) }, "Delete");
   open(film.title, [whoFields(film.who)], "Save", (form) => ask({ do: "allow", film: film.id, who: whoOf(form) }), remove);
 }
 
 function forget(film) {
   const line = film.isHere ? "Its links stop working, and its copy on this server is deleted. The film you added it from stays." : "Its links stop working, and it is deleted from your storage.";
-  const form = open(`Remove ${film.title}?`, [el("p", {}, line)], "Remove", () => ask({ do: "remove", film: film.id }));
+  const form = open(`Delete ${film.title}?`, [el("p", {}, line)], "Delete", () => ask({ do: "remove", film: film.id }));
   form.querySelector(".main").className = "bad";
 }
 

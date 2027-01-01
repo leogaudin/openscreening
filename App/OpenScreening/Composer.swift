@@ -1,3 +1,4 @@
+import AVKit
 import ScreeningKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -6,6 +7,7 @@ import UniformTypeIdentifiers
 struct Composer: View {
     @Bindable var cinema: Cinema
     @State private var isAddingCaptions = false
+    @State private var player: AVPlayer?
 
     var body: some View {
         if let current = cinema.draft {
@@ -32,7 +34,7 @@ struct Composer: View {
                             Text(facts(current)).font(.system(size: 12)).foregroundStyle(Palette.quiet)
                             Spacer()
                             if current.info.size > 1080, !current.keeps {
-                                Toggle("Offer 4K", isOn: draft.isUltra).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)).tint(Palette.bulb)
+                                Toggle("Also in 4K", isOn: draft.isUltra).toggleStyle(.switch).controlSize(.small).font(.system(size: 13)).tint(Palette.bulb)
                             }
                         }
                     }
@@ -76,7 +78,7 @@ struct Composer: View {
                             tracks("Captions", current.original.captions.map(\.label), remove: { cinema.draft?.original.captions.remove(at: $0) }, add: { isAddingCaptions = true })
                             Toggle(isOn: draft.asksForNotes) {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("Ask for notes").font(.system(size: 14, weight: .semibold))
+                                    Text("Let viewers send notes").font(.system(size: 14, weight: .semibold))
                                     Text("Viewers can write about any moment and send it to you.").font(.system(size: 12)).foregroundStyle(Palette.quiet)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -89,7 +91,7 @@ struct Composer: View {
                     if current.place == .storage, cinema.storage == nil {
                         Button("Connect storage") { cinema.sheet = .storage }.buttonStyle(Primary(large: true))
                     } else {
-                        Button("Start the screening") { cinema.start() }
+                        Button("Create the link") { cinema.start() }
                             .buttonStyle(Primary(large: true)).keyboardShortcut(.defaultAction)
                             .disabled(current.title.isEmpty || !Audience.isComplete(current.kind, current.password))
                     }
@@ -115,16 +117,42 @@ struct Composer: View {
     private func poster(_ current: Draft) -> some View {
         ZStack {
             Color.black
-            if let poster = current.poster { Image(nsImage: poster).resizable().aspectRatio(contentMode: .fit) }
+            if let player {
+                Preview(player: player)
+            } else if let poster = current.poster {
+                Image(nsImage: poster).resizable().aspectRatio(contentMode: .fit)
+            }
         }
         .aspectRatio(max(0.9, Double(current.info.width) / Double(max(current.info.height, 1))), contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: 400)
         .overlay {
-            Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(.white)
-                .offset(x: 2).frame(width: 74, height: 74).background(.ultraThinMaterial, in: .circle).environment(\.colorScheme, .dark)
+            if player == nil {
+                Button { play(current) } label: {
+                    Image(systemName: "play.fill").font(.system(size: 24)).foregroundStyle(.white)
+                        .offset(x: 2).frame(width: 74, height: 74).background(.ultraThinMaterial, in: .circle).environment(\.colorScheme, .dark)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityLabel("Play")
+            }
         }
         .clipShape(.rect(cornerRadius: 14))
+        .onChange(of: current.original.film) { stop() }
+        .onChange(of: current.posterAt) { stop() }
+        .onDisappear(perform: stop)
+        #if DEBUG
+        .task { if UserDefaults.standard.bool(forKey: "debugPlay") { play(current) } }
+        #endif
         .shadow(color: .black.opacity(0.35), radius: 28, y: 12)
+    }
+
+    private func play(_ current: Draft) {
+        player = AVPlayer(url: current.original.film)
+        player?.play()
+    }
+
+    private func stop() {
+        player?.pause()
+        player = nil
     }
 
     private func facts(_ d: Draft) -> String {
@@ -145,4 +173,17 @@ struct Composer: View {
             }
         }
     }
+}
+
+/// SwiftUI has a player too, but it crashes when nothing else in the app uses AVKit.
+private struct Preview: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) { view.player = player }
 }
