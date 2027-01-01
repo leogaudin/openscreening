@@ -363,7 +363,7 @@ fn a_film_grows_while_it_is_shown() {
     let film = shelf.host(Access::Link);
     assert!(shelf.library.claim(&film).is_none() && shelf.library.promised().is_empty());
     shelf.library.promise(&film, b"/films/a.mkv").unwrap();
-    let again = Library::open(&shelf.folder.0.join("library"), Box::new(ShortMemory::default())).unwrap();
+    let again = Library::open(shelf.folder.0.join("library"), Box::new(ShortMemory::default())).unwrap();
     assert_eq!(again.promised().iter().map(|f| &f.id).collect::<Vec<_>>(), [&film.id]);
 
     let claim = shelf.library.claim(&film).unwrap();
