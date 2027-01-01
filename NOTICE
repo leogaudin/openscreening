@@ -4,7 +4,7 @@ OpenScreening relies on third-party components that carry their own licences and
 
 | Component | Role | Licence | Distribution |
 | --- | --- | --- | --- |
-| [hls.js](https://github.com/video-dev/hls.js) 1.7.5 | Streams the film in the browser | Apache-2.0, see `web/vendor/hls.LICENSE` | Inside every page |
+| [hls.js](https://github.com/video-dev/hls.js) 1.7.5, built without its own AES (`web/vendor/build-hls.sh`) | Streams the film in the browser | Apache-2.0, see `web/vendor/hls.LICENSE` | Inside every page |
 | [any_ascii](https://github.com/anyascii/anyascii) | Turns titles into addresses | ISC | In the engine |
 | [flate2](https://github.com/rust-lang/flate2-rs) and miniz_oxide, [base64](https://github.com/marshallpierce/rust-base64), [serde](https://serde.rs), [unicode-normalization](https://github.com/unicode-rs/unicode-normalization) | Packing pages, reading and writing data | MIT or Apache-2.0 | In the engine |
 | [AWS-LC](https://github.com/aws/aws-lc) and [aws-lc-rs](https://github.com/aws/aws-lc-rs) | Encryption | ISC, Apache-2.0 and others, see AWS-LC's `LICENSE` | In the command line. The Mac app uses Apple's encryption |
