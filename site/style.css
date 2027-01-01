@@ -1,8 +1,8 @@
-/* A small cinema: warm black walls, paper by day, and marquee yellow for the one thing to press. The same colours as the app. */
+/* A small cinema: warm black walls, white by day, and marquee yellow for the one thing to press. The same colours as the app. */
 :root {
   color-scheme: light dark;
-  --wall: light-dark(#f1eee7, #100f0e); --panel: light-dark(#fbf9f5, #1a1917); --line: light-dark(#ddd8cd, #322f2b);
-  --ink: light-dark(#1b1916, #f5f1e8); --quiet: light-dark(#6b6459, #a8a094); --link: light-dark(#7d5800, #ffc83a);
+  --wall: light-dark(#ffffff, #100f0e); --panel: light-dark(#f5f5f6, #1a1917); --line: light-dark(#dedee1, #322f2b);
+  --ink: light-dark(#151517, #f5f1e8); --quiet: light-dark(#616168, #a8a094); --link: light-dark(#151517, #ffc83a);
   --bulb: #ffc83a; --on-bulb: #1b1406; --hall: #0c0b0a;
 }
 * { box-sizing: border-box; min-width: 0 }

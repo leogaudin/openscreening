@@ -14,18 +14,18 @@ extension Color {
     }
 }
 
-/// A small cinema: warm black walls, a paper-white foyer by day, and marquee-bulb yellow for the one thing to press.
+/// A small cinema: warm black walls, a white foyer by day, and marquee-bulb yellow for the one thing to press.
 enum Palette {
-    static let wall = Color(light: Color(0xF1EEE7), dark: Color(0x100F0E))
-    static let panel = Color(light: Color(0xFBF9F5), dark: Color(0x1A1917))
+    static let wall = Color(light: Color(0xFFFFFF), dark: Color(0x100F0E))
+    static let panel = Color(light: Color(0xF5F5F6), dark: Color(0x1A1917))
     static let field = Color(light: .white, dark: Color(0x252320))
-    static let hairline = Color(light: Color(0xDDD8CD), dark: Color(0x322F2B))
-    static let ink = Color(light: Color(0x1B1916), dark: Color(0xF5F1E8))
-    static let quiet = Color(light: Color(0x746D61), dark: Color(0x9E968A))
+    static let hairline = Color(light: Color(0xDEDEE1), dark: Color(0x322F2B))
+    static let ink = Color(light: Color(0x151517), dark: Color(0xF5F1E8))
+    static let quiet = Color(light: Color(0x616168), dark: Color(0x9E968A))
     static let bulb = Color(0xFFC83A)
     static let onBulb = Color(0x1B1406)
-    /// Yellow text can't be read on paper, so words use a darker one by day.
-    static let bulbText = Color(light: Color(0x8A6100), dark: Color(0xFFC83A))
+    /// Yellow text can't be read on white, so words are black by day.
+    static let bulbText = Color(light: Color(0x151517), dark: Color(0xFFC83A))
     static let bad = Color(light: Color(0xB3341B), dark: Color(0xFF8468))
     static let good = Color(0x4FB477)
     static let radius: CGFloat = 10

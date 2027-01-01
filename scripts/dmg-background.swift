@@ -7,7 +7,7 @@ func colour(_ hex: Int, _ alpha: Double = 1) -> NSColor {
 }
 
 func draw() {
-    colour(0xF1EEE7).setFill()
+    colour(0xFFFFFF).setFill()
     NSRect(origin: .zero, size: size).fill()
     // An arrow made of marquee bulbs, from the app to Applications.
     for i in 0..<4 {
@@ -21,7 +21,7 @@ func draw() {
     tip.stroke()
     let style = NSMutableParagraphStyle()
     style.alignment = .center
-    NSAttributedString(string: "Drag OpenScreening to Applications", attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: colour(0x746D61), .paragraphStyle: style])
+    NSAttributedString(string: "Drag OpenScreening to Applications", attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium), .foregroundColor: colour(0x616168), .paragraphStyle: style])
         .draw(in: NSRect(x: 0, y: 48, width: size.width, height: 24))
 }
 

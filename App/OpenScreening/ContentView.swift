@@ -166,9 +166,9 @@ struct DropScreen: View {
                     Text(staysHere ? "Get a link to share. The film stays on this Mac." : "Get a page to share, on storage you own.").font(.system(size: 16)).opacity(0.7)
                     Button("Choose a file", action: choose)
                         .buttonStyle(.plain).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 22).frame(height: 44).background(Color(0x1B1916), in: .capsule).padding(.top, 10)
+                        .padding(.horizontal, 22).frame(height: 44).background(Color(0x151517), in: .capsule).padding(.top, 10)
                 }
-                .foregroundStyle(Color(0x1B1916))
+                .foregroundStyle(Color(0x151517))
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .scaleEffect(isTargeted ? 1.015 : 1)
