@@ -51,7 +51,10 @@ struct Growth: Equatable {
     var began = Date()
 
     /// Nothing until that can be said.
-    var left: TimeInterval? { share > 0.02 ? -began.timeIntervalSinceNow / share * (1 - share) : nil }
+    var left: TimeInterval? {
+        let gone = -began.timeIntervalSinceNow
+        return share > 0.003 && gone > 15 ? gone / share * (1 - share) : nil
+    }
 }
 
 enum Job: Equatable {

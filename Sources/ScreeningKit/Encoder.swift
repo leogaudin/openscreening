@@ -135,8 +135,16 @@ public struct Encoder: Sendable {
         // Without a length for its pictures: after the last one there is nothing to add.
         let source = Source(reader: reader, length: try await asset.load(.duration), frame: nil)
         nonisolated(unsafe) let (own, tones) = (video, heard)
-        var work: [@Sendable () async throws -> Void] = [{ try await source.pump(.video, from: own, to: [picture]) { progress(min(1, $0 / max(info.duration, 0.001))) } }]
-        for index in tones.indices { work.append { try await source.pump(.audio, from: tones[index], to: [alone[index]], isAlone: true) { _ in } } }
+        // Sound takes longer than a picture that stays as it is: the slowest of them says how far it is.
+        let shares = Mutex([Double](repeating: 0, count: 1 + alone.count)), length = max(info.duration, 0.001)
+        let tell: @Sendable (Int, Double) -> Void = { index, time in
+            progress(shares.withLock {
+                $0[index] = min(1, time / length)
+                return $0.min() ?? 0
+            })
+        }
+        var work: [@Sendable () async throws -> Void] = [{ try await source.pump(.video, from: own, to: [picture]) { tell(0, $0) } }]
+        for index in tones.indices { work.append { try await source.pump(.audio, from: tones[index], to: [alone[index]], isAlone: true) { tell(index + 1, $0) } } }
         try await run(source, [picture] + alone, work)
         let made = try await picture.finish()
         var done: [Rendition] = []

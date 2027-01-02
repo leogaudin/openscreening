@@ -16,7 +16,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 main { position: relative; min-height: 100%; display: grid; align-content: center; justify-items: center; gap: 24px; padding: clamp(0px, 3vw, 40px) }
 #stage { position: relative; width: min(100%, calc((100vh - 170px) * var(--shape, 1.7778))); aspect-ratio: var(--shape, 1.7778); background: #000; overflow: hidden; border-radius: var(--round); box-shadow: 0 40px 120px rgb(0 0 0 / .55), 0 0 0 1px var(--line); container-type: inline-size; user-select: none; -webkit-user-select: none }
 #stage video { width: 100%; height: 100%; display: block; object-fit: contain }
-#stage video::cue { background: rgb(0 0 0 / .6); font: 500 1em -apple-system, "Segoe UI", sans-serif }
+/* No background: browsers have one, and Safari's has round corners that would show behind ours. */
+#stage video::cue { font: 500 1em -apple-system, "Segoe UI", sans-serif }
 #stage:fullscreen { border-radius: 0; width: 100%; height: 100%; aspect-ratio: auto }
 
 #poster { position: absolute; inset: 0; width: 100%; height: 100%; background: center/cover no-repeat; display: grid; place-items: center; transition: opacity .5s }
